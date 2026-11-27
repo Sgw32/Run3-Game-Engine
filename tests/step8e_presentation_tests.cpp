@@ -3,8 +3,10 @@
 #include <run3/gameplay/EntityRegistry.hpp>
 #include <run3/gameplay/GameCommands.hpp>
 #include <run3/gameplay/SequenceRuntime.hpp>
+#include <run3/gameplay/Credits.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_approx.hpp>
 
 #include <algorithm>
 #include <filesystem>
@@ -267,6 +269,37 @@ TEST_CASE("Step 8E Lua shutdown exits the active computer",
   // Legacy scripts occasionally call shutdown during cleanup.  Once the
   // computer is gone, that is an intentional no-op rather than an error.
   REQUIRE_NOTHROW(scripts.executeText("shutdown()", "shutdown-cleanup.lua"));
+}
+
+TEST_CASE("Credits binding starts the authored bottom-to-top roll",
+          "[step8e][credits]") {
+  ReadyFixture fixture;
+  fixture.runtime->start();
+  static_cast<void>(fixture.runtime->dispatchScriptCall({"world", "startCredits",
+      {"run3/game/credits/credits.cfg"}}));
+  CHECK(fixture.services.count<gameplay::StartRuntimeCredits>() == 1);
+  const auto root = fs::path(RUN3_TEST_SOURCE_DIR) / "Games/The Long Way/TheLongWay";
+  if (!fs::exists(root / "run3/game/credits/credits.cfg")) SKIP("TLW content absent");
+  const auto paths = AppPaths::resolve(fs::path(RUN3_TEST_SOURCE_DIR) / "build/credits.exe",
+      root, fs::path(RUN3_TEST_SOURCE_DIR) / "build/credits-user");
+  const auto original = gameplay::loadCredits(paths, "run3/game/credits/credits.cfg");
+  CHECK(original.overlayName == "Run3/Credits01");
+  CHECK(original.caption.find("THE LONG WAY") != std::string::npos);
+  CHECK(original.caption.rfind("\n\n\n\n", 0) == 0);
+  CHECK(original.height > 1);
+  for (const int rate : {30, 60, 144}) {
+    auto roll = original;
+    for (int frame = 0; frame < rate * 64; ++frame) roll.advance(1.0 / rate);
+    CHECK(roll.top == Catch::Approx(-64 * 10 * 2.66 / 1024));
+    CHECK_FALSE(roll.finished);
+    roll.advance(roll.height / roll.speed);
+    CHECK(roll.finished);
+    const auto finalTop = roll.top;
+    roll.advance(1);
+    CHECK(roll.top == finalTop);
+  }
+  CHECK(original.top == 0);
+  CHECK_THROWS(gameplay::loadCredits(paths, "missing-credits.cfg"));
 }
 
 TEST_CASE("Step 8E content-proven NPC scheduler control is typed",

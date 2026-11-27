@@ -38,6 +38,8 @@ namespace audiere {
 
     m_device = device;
     m_current_buffer = 0;
+    m_lastPosition = 0;
+    m_positionWraps = 0;
 
     // fill each buffer with samples and prepare it for output
     for (int i = 0; i < BUFFER_COUNT; ++i) {
@@ -114,6 +116,25 @@ namespace audiere {
   const char*
   MMAudioDevice::getName() {
     return "winmm";
+  }
+
+  s64 MMAudioDevice::getPlaybackFrame() {
+    MMTIME time = {};
+    time.wType = TIME_SAMPLES;
+    if (waveOutGetPosition(m_device, &time, sizeof(time)) != MMSYSERR_NOERROR)
+      return -1;
+    DWORD value;
+    if (time.wType == TIME_SAMPLES) value = time.u.sample;
+    else if (time.wType == TIME_BYTES) value = time.u.cb;
+    else if (time.wType == TIME_MS) value = time.u.ms;
+    else return -1;
+    if (value < m_lastPosition && m_lastPosition - value > 0x80000000UL)
+      m_positionWraps += (u64(1) << 32);
+    m_lastPosition = value;
+    const u64 extended = m_positionWraps + value;
+    if (time.wType == TIME_BYTES) return extended / 4;
+    if (time.wType == TIME_MS) return extended * RATE / 1000;
+    return extended;
   }
 
 }

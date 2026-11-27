@@ -525,6 +525,67 @@ TEST_CASE("Step 8C pendulum preserves independent authored amplitudes",
   CHECK(std::abs(pendulum->transform.rotation.y) > 0.0);
 }
 
+TEST_CASE("Pendulum particles preserve the authored local attachment transform",
+          "[step8c][pendulum][particles]") {
+  FixtureRuntime fixture;
+  fixture.runtime->start();
+  const auto found = std::find_if(fixture.services.commands.begin(),
+      fixture.services.commands.end(), [](const auto &command) {
+        const auto *spawn = std::get_if<gameplay::SpawnRuntimeEntity>(&command);
+        return spawn != nullptr && spawn->spec.name == "pend";
+      });
+  REQUIRE(found != fixture.services.commands.end());
+  const auto &spec = std::get<gameplay::SpawnRuntimeEntity>(*found).spec;
+  REQUIRE(spec.particles.size() == 1);
+  const auto &particle = spec.particles.front();
+  CHECK(particle.name == "pendparticle");
+  CHECK(particle.templateName == "Fixture/Exhaust");
+  CHECK(particle.position == physics::Vec3{-150, 2, 3});
+  CHECK(particle.rotation.w == Catch::Approx(std::sqrt(0.5)));
+  CHECK(particle.rotation.y == Catch::Approx(std::sqrt(0.5)));
+  CHECK(particle.scale == physics::Vec3{1, 2, 3});
+  CHECK(particle.visible);
+}
+
+TEST_CASE("Outro rocket pendulums spawn every flame and smoke attachment",
+          "[step8c][pendulum][particles][content]") {
+  const auto root = sourceRoot / "Games/The Long Way/TheLongWay";
+  if (!fs::is_directory(root)) SKIP("optional author content not attached");
+  for (const bool derived : {false, true}) {
+    CAPTURE(derived);
+    auto paths = AppPaths::resolve(sourceRoot / "build/outro-particles.exe", root,
+        sourceRoot / "build/outro-particles-user");
+    if (derived) paths.setContentOverlay(sourceRoot / "derived-content/tlwrm");
+    const auto definition = content::loadMapDefinition(paths, "tlwoutro", "high");
+    gameplay::EntityRegistry registry;
+    static_cast<void>(gameplay::populateEntityRegistry(definition, registry, false));
+    FakeServices services;
+    gameplay::SequenceRuntime runtime(definition, registry, services);
+    runtime.start();
+    unsigned flames{}, smoke{};
+    for (const auto &command : services.commands) {
+      const auto *spawn = std::get_if<gameplay::SpawnRuntimeEntity>(&command);
+      if (spawn == nullptr || spawn->spec.kind != gameplay::RuntimeEntityKind::Pendulum)
+        continue;
+      CAPTURE(spawn->spec.name);
+      REQUIRE(spawn->spec.particles.size() == 1);
+      const auto &particle = spawn->spec.particles.front();
+      CHECK(particle.name == spawn->spec.name + "particle");
+      CHECK(particle.visible);
+      if (particle.templateName == "AirFlame2") ++flames;
+      if (particle.templateName == "AirSmoke2") ++smoke;
+      if (spawn->spec.name == "pend1") {
+        CHECK(particle.position == physics::Vec3{-150, 0, 0});
+        CHECK(particle.scale == physics::Vec3{1, 1, 1});
+        CHECK(particle.rotation.w == 1);
+        CHECK(spawn->spec.scale == physics::Vec3{2, 2, 2});
+      }
+    }
+    CHECK(flames == 29);
+    CHECK(smoke == 26);
+  }
+}
+
 TEST_CASE("Step 8C rotating doors and func rotators preserve legacy activation and rate",
           "[step8c][door][rotator]") {
   FixtureRuntime fixture;

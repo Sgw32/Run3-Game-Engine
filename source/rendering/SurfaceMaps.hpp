@@ -11,6 +11,9 @@ namespace run3::rendering {
 class SurfaceMaps final : public Ogre::RTShader::SubRenderState {
 public:
   int specularIndex{-1}, aoIndex{-1};
+  int lightmapIndex{-1};
+  unsigned lightmapTexCoordSet{1};
+  bool lightmapModulatesLighting{};
   bool pbr{};
   bool unlitTint{};
   const Ogre::String &getType() const override {
@@ -21,6 +24,9 @@ public:
     const auto &other=static_cast<const SurfaceMaps &>(source);
     specularIndex=other.specularIndex;aoIndex=other.aoIndex;pbr=other.pbr;
     unlitTint=other.unlitTint;
+    lightmapIndex=other.lightmapIndex;
+    lightmapTexCoordSet=other.lightmapTexCoordSet;
+    lightmapModulatesLighting=other.lightmapModulatesLighting;
   }
   bool createCpuSubPrograms(Ogre::RTShader::ProgramSet *programs) override {
     using namespace Ogre;
@@ -32,6 +38,42 @@ public:
       auto tint = ps->resolveParameter(GpuProgramParameters::ACT_SURFACE_DIFFUSE_COLOUR);
       auto output = fragment->resolveOutputParameter(Parameter::SPC_COLOR_DIFFUSE);
       fragment->getStage(FFP_PS_COLOUR_BEGIN+1).mul(output,tint,output);
+    }
+    if (lightmapIndex >= 0) {
+      // A baked lightmap is RGB lighting on its own mesh UV set, not AO or
+      // another UV0 albedo layer. Keep its contribution outside shadow factors.
+      const auto content = static_cast<Parameter::Content>(
+          Parameter::SPC_TEXTURE_COORDINATE0 + lightmapTexCoordSet);
+      auto outLightUv=vertex->getOutputParameter(content,GCT_FLOAT2);
+      if (!outLightUv) {
+        auto input=vertex->resolveInputParameter(content,GCT_FLOAT2);
+        outLightUv=vertex->resolveOutputParameter(content,GCT_FLOAT2);
+        vertex->getStage(FFP_VS_TEXTURING).assign(input,outLightUv);
+      }
+      auto lightUv=fragment->resolveInputParameter(outLightUv);
+      auto sampler=ps->resolveParameter(GCT_SAMPLER2D,"run3Lightmap",lightmapIndex);
+      auto texel=fragment->resolveLocalParameter(GCT_FLOAT4,"run3LightmapTexel");
+      auto output=fragment->resolveOutputParameter(Parameter::SPC_COLOR_DIFFUSE);
+      ps->addDependency("FFPLib_Texturing");
+      fragment->getStage(FFP_PS_SAMPLING).sampleTexture(sampler,lightUv,texel);
+      if (lightmapModulatesLighting) {
+        fragment->getStage(pbr ? FFP_PS_PBR_LIGHTING_END+1 : FFP_PS_COLOUR_END+2)
+            .mul(In(output).xyz(),In(texel).xyz(),Out(output).xyz());
+      } else if (pbr) {
+        auto albedo=fragment->resolveLocalParameter(GCT_FLOAT3,"run3BakedAlbedo");
+        fragment->getStage(FFP_PS_PBR_LIGHTING_BEGIN-1)
+            .assign(In(output).xyz(),albedo);
+        auto contribution=fragment->resolveLocalParameter(GCT_FLOAT3,"run3BakedLight");
+        auto stage=fragment->getStage(FFP_PS_PBR_LIGHTING_END+1);
+        stage.mul(albedo,In(texel).xyz(),contribution);
+        stage.add(In(output).xyz(),contribution,Out(output).xyz());
+      } else {
+        // Keep scene ambient/emissive and dynamic lighting. Baked lighting
+        // adds to them before albedo sampling; a black lightmap must not
+        // remove the scene's ambient contribution.
+        auto stage=fragment->getStage(FFP_PS_SAMPLING+1);
+        stage.add(In(output).xyz(),In(texel).xyz(),Out(output).xyz());
+      }
     }
     if (specularIndex < 0 && aoIndex < 0) return true;
     auto outUv=vertex->getOutputParameter(Parameter::SPC_TEXTURE_COORDINATE0,GCT_FLOAT2);

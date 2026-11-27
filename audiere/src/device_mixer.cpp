@@ -13,6 +13,7 @@ namespace audiere {
 
   MixerDevice::MixerDevice(int rate) {
     m_rate = rate;
+    m_mixPosition = 0;
   }
 
 
@@ -53,6 +54,7 @@ namespace audiere {
     // if not, return zeroed samples
     if (!any_playing) {
       memset(samples, 0, 4 * sample_count);
+      m_mixPosition += sample_count;
       return sample_count;
     }
 
@@ -95,6 +97,7 @@ namespace audiere {
       }
 
       left -= to_mix;
+      m_mixPosition += to_mix;
     }
 
     return sample_count;
@@ -108,6 +111,9 @@ namespace audiere {
   {
     m_device     = device;
     m_source     = new Resampler(source, rate);
+    int channels;
+    SampleFormat format;
+    source->getFormat(channels, m_native_rate, format);
     m_last_l     = 0;
     m_last_r     = 0;
     m_is_playing = false;
@@ -236,13 +242,21 @@ namespace audiere {
   int
   MixerStream::getPosition() {
     SYNCHRONIZED(m_device.get());
+    const s64 played = m_device->getPlaybackFrame();
+    if (played >= 0 && !m_timeline.empty())
+      return m_timeline.position(static_cast<u64>(played));
     return m_source->getPosition();
   }
 
 
   void
   MixerStream::read(int frame_count, s16* buffer) {
+    const int sourceStart = m_source->getPosition();
     unsigned read = m_source->read(frame_count, buffer);
+    if (read > 0)
+      m_timeline.queue(m_device->m_mixPosition, read, sourceStart,
+          static_cast<double>(m_native_rate) / m_device->m_rate * m_source->getPitchShift(),
+          m_source->getLength(), m_source->getRepeat());
     s16* out = buffer;
 
     // if we are done with the sample source, stop and reset it

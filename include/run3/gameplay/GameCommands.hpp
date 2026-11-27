@@ -42,6 +42,7 @@ struct RuntimeParticleSpec {
   physics::Vec3 position;
   physics::Vec3 scale{1.0, 1.0, 1.0};
   bool visible{};
+  physics::Quaternion rotation;
 };
 
 struct RuntimeEntitySpec {
@@ -207,6 +208,7 @@ public:
   virtual void sendComputerInput(const SendComputerInput &input) = 0;
 };
 struct SetRuntimeDarkness { double factor{1.0}; };
+struct StartRuntimeCredits { std::filesystem::path config; };
 struct PlayRuntimeAnimation {
   EntityHandle owner;
   std::string animation;
@@ -266,7 +268,7 @@ using GameCommand =
                  SetRuntimeEmitterEnabled,
                  CreateRuntimeParticle, DestroyRuntimeParticle,
                  SetComputerPresentation,
-                 SendComputerInput, UpdateComputerDisplay, SetRuntimeDarkness,
+                 SendComputerInput, UpdateComputerDisplay, SetRuntimeDarkness, StartRuntimeCredits,
                  PlayRuntimeAnimation, NpcRuntimeCommand,
                  DestroyNpcRuntimeCommand,
                  SetNpcAttachment,

@@ -3,6 +3,7 @@
 #include <run3/audio/MapAudio.hpp>
 #include <run3/audio/SoundRuntime.hpp>
 #include <run3/gameplay/DynamicPhysicsScene.hpp>
+#include <run3/gameplay/Credits.hpp>
 #include <run3/gameplay/NpcFacialAnimation.hpp>
 #include <run3/gameplay/NpcBehavior.hpp>
 #include <run3/gameplay/NpcSystem.hpp>
@@ -657,7 +658,7 @@ public:
           objectName, spec.templateName);
       staticMap->prepareParticleSystem(*system);
       Ogre::SceneNode *node = parent.createChildSceneNode(
-          objectName + "/Node", toOgre(spec.position));
+          objectName + "/Node", toOgre(spec.position), toOgre(spec.rotation));
       node->setScale(toOgre(spec.scale));
       node->attachObject(system);
       system->setVisible(spec.visible);
@@ -1303,6 +1304,38 @@ public:
     }
   }
 
+  void startCredits(const std::filesystem::path &config) {
+    auto roll = loadCredits(paths, config);
+    auto &overlays = Ogre::OverlayManager::getSingleton();
+    if (!Ogre::FontManager::getSingleton().getByName("Console"))
+      parseHudScript("run3/fonts/console.fontdef");
+    if (overlays.getByName(roll.overlayName) == nullptr)
+      parseHudScript("run3/game/credits/credits.overlay");
+    auto *overlay = overlays.getByName(roll.overlayName);
+    auto *element = overlays.getOverlayElement(
+        roll.overlayName == "Run3/Credits02" ? "Run3/CreditsCredits2" : "Run3/CreditsCredits", false);
+    if (overlay == nullptr || element == nullptr)
+      throw std::runtime_error("missing credits overlay: " + roll.overlayName);
+    if (creditsOverlay != nullptr) creditsOverlay->hide();
+    creditsOverlay = overlay;
+    creditsElement = element;
+    credits = std::move(roll);
+    element->setMetricsMode(Ogre::GMM_RELATIVE);
+    element->setLeft(0);
+    element->setTop(0);
+    element->setWidth(1);
+    element->setHeight(static_cast<Ogre::Real>(credits->height));
+    element->setCaption(credits->caption);
+    creditsOverlay->show();
+  }
+
+  void updateCredits(double seconds) {
+    if (!credits || credits->finished) return;
+    credits->advance(seconds);
+    creditsElement->setTop(static_cast<Ogre::Real>(credits->top));
+    if (credits->finished) creditsOverlay->hide();
+  }
+
   void setTypedGameText(const std::string &text, const double fadeSeconds,
                         const double typeSeconds) {
     // Initialise the shared legacy overlay first, then replace its static
@@ -1367,6 +1400,10 @@ public:
   }
 
   void destroyAll() noexcept {
+    if (creditsOverlay != nullptr) {
+      try { creditsOverlay->hide(); } catch (...) {}
+    }
+    credits.reset();
     destroyFlashlight();
     if (ui != nullptr) ui->resetMapState();
     if (hudOverlay != nullptr) {
@@ -1916,6 +1953,9 @@ public:
   Ogre::SceneNode *flashlightNode{};
   bool flashlightAllowed{true};
   Ogre::Overlay *gameTextOverlay{};
+  Ogre::Overlay *creditsOverlay{};
+  Ogre::OverlayElement *creditsElement{};
+  std::optional<CreditsRoll> credits;
   Ogre::OverlayElement *gameTextElement{};
   Ogre::Overlay *hudOverlay{};
   Ogre::Overlay *crosshairOverlay{};
@@ -1980,6 +2020,7 @@ void OgreSequenceServices::setGameplayCursorVisible(
 void OgreSequenceServices::updateAudio(float seconds) {
   impl_->oneShots.update(seconds);
   impl_->updateGameText(seconds);
+  impl_->updateCredits(seconds);
   impl_->updateFacials(seconds);
   for (auto &[id, attached] : impl_->attachments) {
     const auto owner = impl_->presentations.find(id);
@@ -2252,6 +2293,7 @@ void OgreSequenceServices::submit(const GameCommand &command) {
             impl_->setTypedGameText(value.text, value.fadeSeconds,
                                     value.typeSeconds);
           },
+          [this](const StartRuntimeCredits &value) { impl_->startCredits(value.config); },
           [this](const SetRuntimeInventoryEnabled &value) {
             impl_->ui->setInventoryEnabled(value.enabled);
           },

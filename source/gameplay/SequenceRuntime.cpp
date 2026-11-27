@@ -840,17 +840,6 @@ public:
           part.scale = scale(child);
           part.collision = child.tag == "object";
           result.parts.push_back(std::move(part));
-        } else if (child.tag == "psys") {
-          RuntimeParticleSpec particle;
-          particle.name = record.publicState.name + "particle";
-          particle.templateName = attribute(child, "psysName", "");
-          if (const AuthoredElement *position = child.firstChild("position"))
-            particle.position = vector(*position);
-          if (const AuthoredElement *particleScale = child.firstChild("scale"))
-            particle.scale = vector(*particleScale, {1.0, 1.0, 1.0});
-          particle.visible = record.publicState.active;
-          if (!particle.templateName.empty())
-            result.particles.push_back(std::move(particle));
         }
       }
     } else if (record.kind != RuntimeEntityKind::Trigger &&
@@ -858,6 +847,27 @@ public:
       result.mesh = attribute(*record.definition, "mesh", "box.mesh");
     }
     result.material = attribute(*record.definition, "materialFile", "");
+    if (record.kind == RuntimeEntityKind::Train ||
+        record.kind == RuntimeEntityKind::Pendulum) {
+      for (const auto &child : record.definition->children) {
+        if (child.tag != "psys") continue;
+        RuntimeParticleSpec particle;
+        particle.name = record.publicState.name + "particle";
+        if (!result.particles.empty())
+          particle.name += std::to_string(result.particles.size());
+        particle.templateName = attribute(child, "psysName", "");
+        const auto local = transform(child);
+        particle.position = local.position;
+        particle.rotation = local.rotation;
+        particle.scale = scale(child);
+        // Pendulum::addParticleSystem emits immediately, including when its
+        // motion is stopped. Train exhaust follows the train's running state.
+        particle.visible = record.kind == RuntimeEntityKind::Pendulum ||
+                           record.publicState.active;
+        if (!particle.templateName.empty())
+          result.particles.push_back(std::move(particle));
+      }
+    }
     // Sequence::processComputer applies materialFile to subentity 0 only;
     // other slots retain the mesh materials, including the dispMat screen.
     if (record.kind == RuntimeEntityKind::Computer)
@@ -1572,9 +1582,9 @@ bool SequenceRuntime::setTrainRunning(std::string_view name, bool running) {
   Impl::Record *record = impl_->findKind(name, RuntimeEntityKind::Train);
   if (record == nullptr) return false;
   record->publicState.active = running;
-  if (record->definition->firstChild("psys") != nullptr) {
+  for (const auto &particle : impl_->spec(*record).particles) {
     impl_->services->submit(SetRuntimeEffectEnabled{
-        record->publicState.name + "particle", running});
+        particle.name, running});
   }
   if (!record->movingSound.empty() && record->movingSound != "none") {
     if (running) {
@@ -1860,6 +1870,8 @@ SequenceRuntime::dispatchScriptCall(const scripting::ScriptCall &call) {
     } else if (call.name == "setMusicVolume") {
       impl_->services->submit(SetRuntimeMusicGain{
           static_cast<float>(std::max(0.0, argumentNumber(call, 0)))});
+    } else if (call.name == "startCredits") {
+      impl_->services->submit(StartRuntimeCredits{requireName()});
     } else if (call.name == "enableAmbientSound" ||
                call.name == "disableAmbientSound") {
       impl_->services->submit(SetRuntimeAmbientEnabled{

@@ -906,6 +906,7 @@ public:
     if (!textured) {
       surface.diffuseMap.name.clear(); surface.normalMap.name.clear();
       surface.specularMap.name.clear(); surface.aoMap.name.clear(); surface.metalRoughnessMap.name.clear();
+        surface.lightmap.name.clear();
       // Ogre's Cook-Torrance stage requires UV0 even without a map.
       if (lightingSettings_.pipeline == rendering::LightingPipeline::Pbr)
         surface.lighting = false;
@@ -915,7 +916,7 @@ public:
     for (const auto &frame : surface.diffuseAnimationFrames)
       if (resources.resourceExists(resourceGroup_, frame))
         available.push_back(frame);
-    for (const auto *slot : {&surface.diffuseMap,&surface.normalMap,&surface.specularMap,&surface.aoMap,&surface.metalRoughnessMap,&surface.reflectionMap}) {
+      for (const auto *slot : {&surface.diffuseMap,&surface.normalMap,&surface.specularMap,&surface.aoMap,&surface.metalRoughnessMap,&surface.reflectionMap,&surface.lightmap}) {
       if (slot->name.empty()) continue;
       bool present = resources.resourceExists(resourceGroup_, slot->name);
       if (!present && slot == &surface.reflectionMap &&

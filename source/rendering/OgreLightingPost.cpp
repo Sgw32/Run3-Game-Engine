@@ -221,9 +221,9 @@ nlohmann::json LightingPost::report() const {
   }
   return result;
 }
-void LightingPost::configureDeferred(Ogre::Material &material,Surface surface, bool lit, bool reflection) {
+void LightingPost::configureDeferred(Ogre::Material &material,Surface surface, bool lit, bool reflection, bool lightmapped) {
   auto &generator=Ogre::RTShader::ShaderGenerator::getSingleton();
-  const bool forward=!lit || reflection || surface==Surface::Transparent ||
+  const bool forward=!lit || reflection || lightmapped || surface==Surface::Transparent ||
                      surface==Surface::Additive || surface==Surface::Unlit;
   const char *emptyScheme=forward?gbuffer:transparent;
   const char *drawScheme=forward?transparent:gbuffer;

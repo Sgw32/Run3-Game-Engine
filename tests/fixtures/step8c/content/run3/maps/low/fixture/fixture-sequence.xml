@@ -26,7 +26,13 @@
          pitch="0" yaw="1" roll="0" useInteract="true"/>
     <pendulum name="pend" mesh="pend.mesh" rotating="true"
               rotspeed="2" angle="20" pitch="12" yaw="4" roll="0"
-              positionPend="true" dirX="0" dirY="3" dirZ="0"/>
+              positionPend="true" dirX="0" dirY="3" dirZ="0">
+      <psys psysName="Fixture/Exhaust">
+        <position x="-150" y="2" z="3"/>
+        <rotation qw="0.7071067811865476" qx="0" qy="0.7071067811865476" qz="0"/>
+        <scale x="1" y="2" z="3"/>
+      </psys>
+    </pendulum>
     <train name="train" start="true" speed="60">
       <position x="0" y="0" z="10"/>
       <scale x="100" y="10" z="100"/>

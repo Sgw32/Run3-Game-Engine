@@ -9,7 +9,7 @@ public:
   LightingPost(Ogre::SceneManager &, Ogre::Camera &, Ogre::Viewport &, LightingSettings);
   ~LightingPost();
   static void configureDeferred(Ogre::Material &, Surface, bool lit = true,
-                                bool reflection = false);
+                                bool reflection = false, bool lightmapped = false);
   nlohmann::json report() const;
 private:
   class Impl;

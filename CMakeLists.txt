@@ -351,7 +351,8 @@ target_link_libraries(
     PUBLIC run3::ui
     PRIVATE run3::warnings run3::sanitizers sol2::sol2 ${LUA_LIBRARIES})
 
-add_library(run3_sequence STATIC source/gameplay/SequenceRuntime.cpp)
+add_library(run3_sequence STATIC source/gameplay/SequenceRuntime.cpp
+                                source/gameplay/Credits.cpp)
 add_library(run3::sequence ALIAS run3_sequence)
 target_compile_features(run3_sequence PUBLIC cxx_std_17)
 target_include_directories(
@@ -544,6 +545,10 @@ if(RUN3_BUILD_TESTS)
                          PROPERTIES LABELS "runtime")
 
     add_executable(run3_audio_tests tests/audio_tests.cpp)
+    if(WIN32)
+        target_sources(run3_audio_tests PRIVATE tests/audiere_sync_tests.cpp)
+        target_link_libraries(run3_audio_tests PRIVATE run3::audiere)
+    endif()
     target_compile_features(run3_audio_tests PRIVATE cxx_std_17)
     target_compile_definitions(
         run3_audio_tests

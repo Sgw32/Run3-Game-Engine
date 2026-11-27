@@ -508,6 +508,7 @@ void OgreLighting::configureMaterial(Ogre::Material &material,
     if (!description.metalRoughnessMap.name.empty())
       parameter(pbr, "texture", description.metalRoughnessMap.name);
     state->addTemplateSubRenderState(pbr);
+    // Lightmaps supplement ambient IBL; dark baked texels do not disable it.
     auto *ibl = generator.createSubRenderState("ImageBasedLighting");
     parameter(ibl, "texture", "Run3/NeutralProbe");
     parameter(ibl, "luminance", "1");
@@ -533,7 +534,8 @@ void OgreLighting::configureMaterial(Ogre::Material &material,
       message(description.name + ": normal-map fallback (mesh has no tangent basis)");
     }
   }
-  if (!description.specularMap.name.empty() || !description.aoMap.name.empty()) {
+  if (!description.specularMap.name.empty() || !description.aoMap.name.empty() ||
+      !description.lightmap.name.empty()) {
     auto *maps=static_cast<SurfaceMaps *>(generator.createSubRenderState("Run3SurfaceMaps"));
     maps->pbr=lit && settings.pipeline==LightingPipeline::Pbr;
     maps->unlitTint=false;
@@ -546,13 +548,21 @@ void OgreLighting::configureMaterial(Ogre::Material &material,
     if(!description.specularMap.name.empty())
       maps->specularIndex=dataMap(description.specularMap.name);
     if(!description.aoMap.name.empty()) maps->aoIndex=dataMap(description.aoMap.name);
+    if (!description.lightmap.name.empty()) {
+      maps->lightmapIndex=dataMap(description.lightmap.name);
+      maps->lightmapTexCoordSet=description.lightmapTexCoordSet;
+      maps->lightmapModulatesLighting=description.lightmapModulatesLighting;
+      pass->getTextureUnitState(static_cast<unsigned short>(maps->lightmapIndex))
+          ->setTextureCoordSet(static_cast<Ogre::uint8>(description.lightmapTexCoordSet));
+    }
     state->addTemplateSubRenderState(maps);
     if(!description.specularMap.name.empty() && maps->pbr)
       message(description.name+": legacy specular mask modulates PBR F0; not interpreted as metallic");
   }
   if(settings.pipeline == LightingPipeline::Deferred) {
     LightingPost::configureDeferred(material,description.surface,lit,
-                                   !description.reflectionMap.name.empty());
+                                   !description.reflectionMap.name.empty(),
+                                   !description.lightmap.name.empty());
     if(auto *deferred=generator.getRenderState("Run3/GBuffer",material,0)) {
       if(auto *normal=state->getSubRenderState(Ogre::RTShader::SRS_NORMALMAP)) {
         auto *copy=generator.createSubRenderState(Ogre::RTShader::SRS_NORMALMAP);

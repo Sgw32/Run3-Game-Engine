@@ -11,6 +11,7 @@
 #include "audiere.h"
 #include "device.h"
 #include "resampler.h"
+#include "playback_timeline.h"
 #include "threads.h"
 #include "types.h"
 #include "utility.h"
@@ -40,10 +41,14 @@ namespace audiere {
 
   protected:
     int read(int sample_count, void* samples);
+    // Unsupported devices retain the historical decoder cursor. Call while
+    // holding the mixer mutex so queue writes and cursor reads are coherent.
+    virtual s64 getPlaybackFrame() { return -1; }
 
   private:
     std::list<MixerStream*> m_streams;
     int m_rate;
+    u64 m_mixPosition;
 
     friend class MixerStream;
   };
@@ -85,6 +90,8 @@ namespace audiere {
     bool m_is_playing;
     int m_volume;
     int m_pan;
+    int m_native_rate;
+    PlaybackTimeline m_timeline;
 
     friend class MixerDevice;
   };

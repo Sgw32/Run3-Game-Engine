@@ -24,6 +24,7 @@ namespace audiere {
   public:
     void ADR_CALL update();
     const char* ADR_CALL getName();
+    s64 getPlaybackFrame();
 
   private:
     // 16 buffers of 1000 frames is 4000 frames at 44100 Hz is about
@@ -36,6 +37,8 @@ namespace audiere {
     HWAVEOUT m_device;
 
     int m_current_buffer;
+    DWORD m_lastPosition;
+    u64 m_positionWraps;
     WAVEHDR m_buffers[BUFFER_COUNT];
     u8 m_samples[BUFFER_COUNT * BUFFER_LENGTH];
 

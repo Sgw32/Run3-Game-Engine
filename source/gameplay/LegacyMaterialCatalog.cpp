@@ -50,6 +50,9 @@ struct SourceMaterial {
   std::optional<Blend> blend;
   bool doubleSided{};
   std::string normal, specularMap, ao, metalRoughness;
+  std::string lightmap;
+  std::optional<unsigned> lightmapTexCoordSet;
+  std::optional<bool> lightmapModulatesLighting;
   std::optional<std::array<float, 4>> diffuse;
   std::optional<std::array<float, 3>> specular;
   std::optional<float> shininess;
@@ -184,6 +187,8 @@ struct LegacyMaterialCatalog::Impl {
         tokens >> textureUnit;
         textureUnit = lower(textureUnit);
         textureUnit.erase(std::remove(textureUnit.begin(), textureUnit.end(), '_'), textureUnit.end());
+        if (textureUnit == "lightmap" || textureUnit == "lightmaptex")
+          active->lightmapModulatesLighting = active->oncePerLight;
         unitTexture.clear();
         textureDepth = depth + 1;
       }
@@ -205,6 +210,8 @@ struct LegacyMaterialCatalog::Impl {
           active->ao = unquote(texture);
         } else if (alias == "metalroughnessmap") {
           active->metalRoughness = unquote(texture);
+        } else if (alias == "lightmap") {
+          active->lightmap = unquote(texture);
         }
       } else if (keyword == "technique") {
         ++active->techniques;
@@ -265,13 +272,19 @@ struct LegacyMaterialCatalog::Impl {
           // Volume noise belongs to its effect shader, never to UV0 albedo.
           active->volumeTexture = true;
         } else if (!unitTexture.empty() && unitTexture.front() != '$') {
-          if (textureUnit == "normalmap") active->normal = unitTexture;
+          if (textureUnit == "lightmap" || textureUnit == "lightmaptex")
+            active->lightmap = unitTexture;
+          else if (textureUnit == "normalmap") active->normal = unitTexture;
           else if (textureUnit == "specularmap") active->specularMap = unitTexture;
           else if (textureUnit == "aomap") active->ao = unitTexture;
           else if (textureUnit == "metalroughnessmap") active->metalRoughness = unitTexture;
           else if ((textureUnit.find("map") == std::string::npos || textureUnit == "diffusemap") && active->directTexture.empty())
             active->directTexture = unitTexture;
         }
+      } else if (keyword == "tex_coord_set" && active->techniques <= 1 &&
+                 (textureUnit == "lightmap" || textureUnit == "lightmaptex")) {
+        unsigned index{};
+        if (tokens >> index) active->lightmapTexCoordSet = index;
       } else if (keyword == "anim_texture" && active->techniques <= 1 &&
                  (textureUnit.find("map") == std::string::npos ||
                   textureUnit == "diffusemap")) {
@@ -474,6 +487,10 @@ struct LegacyMaterialCatalog::Impl {
     if (!input.normal.empty()) surface.normalMap.name = input.normal;
     if (!input.specularMap.empty()) surface.specularMap.name = input.specularMap;
     if (!input.ao.empty()) surface.aoMap.name = input.ao;
+    if (!input.lightmap.empty()) surface.lightmap.name = availableTexture(input.lightmap);
+    if (input.lightmapTexCoordSet) surface.lightmapTexCoordSet = *input.lightmapTexCoordSet;
+    if (input.lightmapModulatesLighting)
+      surface.lightmapModulatesLighting = *input.lightmapModulatesLighting;
     if (!input.metalRoughness.empty()) surface.metalRoughnessMap.name = input.metalRoughness;
     if (!input.reflection.empty()) {
       surface.reflectionMap.name = input.reflection;

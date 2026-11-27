@@ -322,6 +322,59 @@ TEST_CASE("Optional surface maps fall back without discarding base colour") {
   surface.roughness=std::numeric_limits<float>::quiet_NaN();
   CHECK_THROWS(resolveMaterial(surface,{}));
 }
+
+TEST_CASE("Station lightmaps retain inherited textures and mesh UV1",
+          "[lightmap][content][regression]") {
+  const auto content = std::filesystem::path(RUN3_TEST_SOURCE_DIR) /
+      "Games/The Long Way/TheLongWay";
+  if (!std::filesystem::exists(content / "run3/models/tstan.mesh"))
+    SKIP("TLW content absent");
+  gameplay::LegacyMaterialCatalog catalog;
+  catalog.scan(content, content / "run3/mats/high");
+  for (unsigned index = 0; index < 36; ++index) {
+    CAPTURE(index);
+    const auto material = catalog.find("tstan/LightMapped" + std::to_string(index));
+    REQUIRE(material.has_value());
+    const auto &surface = material->surface;
+    CHECK_FALSE(surface.diffuseMap.name.empty());
+    CHECK(surface.lightmap.name.rfind("TStan_Map2_LightMap", 0) == 0);
+    CHECK(std::filesystem::exists(content / "run3/mats/high" / surface.lightmap.name));
+    CHECK(surface.lightmapTexCoordSet == 1);
+    CHECK_FALSE(surface.lightmapModulatesLighting);
+    CHECK(surface.lighting);
+  }
+  REQUIRE(catalog.find("Run3/highDetailFullLightmapped2"));
+  CHECK(catalog.find("Run3/highDetailFullLightmapped2")->surface.lightmapModulatesLighting);
+  auto surface = catalog.find("tstan/LightMapped0")->surface;
+  auto available = std::vector<std::string>{surface.diffuseMap.name,
+      surface.normalMap.name, surface.specularMap.name, surface.lightmap.name};
+  static_cast<void>(resolveMaterial(surface, available));
+  CHECK(surface.lightmap.name == "TStan_Map2_LightMap0.dds");
+  available.pop_back();
+  CHECK_FALSE(resolveMaterial(surface, available).empty());
+  CHECK(surface.lightmap.name.empty());
+
+  Ogre::Root root("", "", "");
+  Ogre::DefaultHardwareBufferManager buffers;
+  Ogre::MaterialManager::getSingleton().initialise();
+  Ogre::ResourceGroupManager::getSingleton().addResourceLocation(
+      (content / "run3/models").string(), "FileSystem", "LightmapRegression");
+  for (const auto &name : catalog.names())
+    if (name.rfind("tstan/", 0) == 0)
+      Ogre::MaterialManager::getSingleton().create(name, "LightmapRegression");
+  auto mesh = Ogre::MeshManager::getSingleton().load("tstan.mesh", "LightmapRegression");
+  unsigned lightmappedParts{};
+  for (const auto *sub : mesh->getSubMeshes()) {
+    if (sub->getMaterialName().rfind("tstan/LightMapped", 0) != 0) continue;
+    ++lightmappedParts;
+    const auto *vertices = sub->useSharedVertices ? mesh->sharedVertexData : sub->vertexData;
+    REQUIRE(vertices != nullptr);
+    CHECK(vertices->vertexDeclaration->findElementBySemantic(Ogre::VES_TEXTURE_COORDINATES, 1));
+  }
+  CHECK(lightmappedParts > 0);
+  mesh.reset();
+  Ogre::ResourceGroupManager::getSingleton().destroyResourceGroup("LightmapRegression");
+}
 TEST_CASE("Legacy gloss maps monotonically to PBR roughness") {
   CHECK(roughnessFromShininess(0)==Catch::Approx(1));
   CHECK(roughnessFromShininess(128)<roughnessFromShininess(32));

@@ -226,7 +226,7 @@ TEST_CASE("Directional shadow volume contains the kilometre range at shallow sun
   lightNode.detachAllObjects();
 }
 
-TEST_CASE("NPC attachment follows the bone with the complete authored hierarchy",
+TEST_CASE("NPC attachment preserves legacy correction order and authored offsets",
           "[npc][attachment]") {
   Ogre::SceneNode map(nullptr), carrier(nullptr), saw(nullptr);
   map.addChild(&carrier);
@@ -241,7 +241,6 @@ TEST_CASE("NPC attachment follows the bone with the complete authored hierarchy"
   saw.setOrientation(
       Ogre::Quaternion(Ogre::Degree(180), Ogre::Vector3::UNIT_Y));
   saw.setScale(7000, 7000, 7000);
-  const auto originalOrientation = carrier._getDerivedOrientation();
   const auto originalPosition = carrier.getPosition();
   const auto originalLocalOrientation = carrier.getOrientation();
 
@@ -257,9 +256,8 @@ TEST_CASE("NPC attachment follows the bone with the complete authored hierarchy"
 
   for (int frame = 0; frame < 2; ++frame) {
     attachment.update();
-    const auto hand = npc.convertLocalToWorldPosition(bone.getPosition());
-    const auto orientation = npc.getOrientation() * bone.getOrientation() *
-                             originalOrientation;
+    const auto hand = originalPosition + npc.convertLocalToWorldPosition(bone.getPosition());
+    const auto orientation = originalLocalOrientation * bone.getOrientation();
     CHECK(carrier._getDerivedPosition().positionEquals(hand, 0.01F));
     CHECK(carrier._getDerivedOrientation().equals(orientation, Ogre::Degree(0.01F)));
     CHECK(carrier._getDerivedScale().positionEquals({0.01F, 0.01F, 0.01F}));
@@ -268,6 +266,7 @@ TEST_CASE("NPC attachment follows the bone with the complete authored hierarchy"
         hand + orientation * Ogre::Vector3(0, 0, 25), 0.01F));
     CHECK(saw.getParent() == &carrier);
     npc.translate(10, 20, 30);
+    npc.setOrientation(Ogre::Quaternion(Ogre::Degree(120), Ogre::Vector3::UNIT_Y));
     bone.setOrientation(Ogre::Quaternion::IDENTITY);
   }
   attachment.restore();

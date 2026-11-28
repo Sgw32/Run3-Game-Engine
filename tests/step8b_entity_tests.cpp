@@ -15,6 +15,67 @@
 
 namespace fs = std::filesystem;
 
+TEST_CASE("DotScene submesh material overrides require explicit opt in", "[step8b]") {
+  run3::content::MapDefinition map;
+  run3::content::AuthoredElement entity{"entity"};
+  entity.children = {{"subentity"}, {"subnocollide"}, {"position"}};
+  CHECK(run3::gameplay::mapSubmeshOverrides(map, entity).empty());
+  map.scene.attributes = {{"processSubmeshes", "false"}};
+  CHECK(run3::gameplay::mapSubmeshOverrides(map, entity).empty());
+  map.scene.attributes = {{"processSubmeshes", "true"}};
+  const auto overrides = run3::gameplay::mapSubmeshOverrides(map, entity);
+  REQUIRE(overrides.size() == 2);
+  CHECK(overrides[0] == &entity.children[0]);
+  CHECK(overrides[1] == &entity.children[1]);
+}
+
+TEST_CASE("Map clipping restores legacy defaults and authored environment overrides",
+          "[step8b]") {
+  run3::content::MapDefinition map;
+  auto clips = run3::gameplay::mapCameraClips(map);
+  CHECK(clips.nearDistance == 10.0);
+  CHECK(clips.farDistance == 100000.0);
+  map.scene.children = {{"environment"}};
+  auto &environment = map.scene.children.front();
+  environment.children = {{"clipping"}};
+  clips = run3::gameplay::mapCameraClips(map);
+  CHECK(clips.nearDistance == 10.0);
+  CHECK(clips.farDistance == 10000.0);
+  environment.children.front().attributes = {{"near", "25"}, {"far", "80000"}};
+  clips = run3::gameplay::mapCameraClips(map);
+  CHECK(clips.nearDistance == 25.0);
+  CHECK(clips.farDistance == 80000.0);
+  environment.children.push_back({"farClip", {{"dist", "90000"}}});
+  CHECK(run3::gameplay::mapCameraClips(map).farDistance == 90000.0);
+  environment.children.back().attributes = {{"dist", "0"}};
+  CHECK(run3::gameplay::mapCameraClips(map).farDistance == 0.0);
+  environment.children.front().attributes = {{"near", "0"}};
+  CHECK_THROWS(run3::gameplay::mapCameraClips(map));
+}
+
+TEST_CASE("Original and derived TLW maps retain embedded submesh materials and outro clipping",
+          "[step8b][content]") {
+  const fs::path root{RUN3_TEST_SOURCE_DIR};
+  const auto contentRoot = root / "Games/The Long Way/TheLongWay";
+  if (!fs::is_directory(contentRoot)) SKIP("Optional TLW content is not attached");
+  for (const bool derived : {false, true}) {
+    auto paths = run3::AppPaths::resolve(root / "build/map-compat.exe",
+        contentRoot, root / "build/map-compat-user");
+    if (derived) paths.setContentOverlay(root / "derived-content/tlwrm");
+    for (const auto *name : {"tlwoutro", "tlwcao", "tlwstations03"}) {
+      CAPTURE(derived, name);
+      const auto map = run3::content::loadMapDefinition(paths, name, "high");
+      for (const auto *entity : run3::gameplay::activeMapRenderables(map))
+        CHECK(run3::gameplay::mapSubmeshOverrides(map, *entity).empty());
+      if (std::string_view(name) == "tlwoutro") {
+        const auto clips = run3::gameplay::mapCameraClips(map);
+        CHECK(clips.nearDistance == 10.0);
+        CHECK(clips.farDistance == 100000.0);
+      }
+    }
+  }
+}
+
 namespace {
 
 const fs::path sourceRoot{RUN3_TEST_SOURCE_DIR};

@@ -10,13 +10,19 @@
 #include <run3/gameplay/SequenceRuntime.hpp>
 #include <run3/gameplay/SemiInfiniteWorld.hpp>
 #include <run3/gameplay/StaticMap.hpp>
+#include <run3/gameplay/MapRuntimeAdapter.hpp>
 #include <run3/physics/Physics.hpp>
 #include <run3/rendering/Run3SceneManager.hpp>
+#include <run3/rendering/OgreResourceCleanup.hpp>
 #include <run3/ui/OgreMyGui.hpp>
 #include <run3/ui/Ui.hpp>
 
 #include <OgreCamera.h>
 #include <OgreColourValue.h>
+#include <OgreCompositor.h>
+#include <OgreCompositorChain.h>
+#include <OgreCompositorInstance.h>
+#include <OgreCompositorManager.h>
 #include <OgreEntity.h>
 #include <OgreException.h>
 #include <OgreLight.h>
@@ -237,8 +243,10 @@ public:
     dismiss();
     try {
       auto &resources = Ogre::ResourceGroupManager::getSingleton();
-      if (resources.resourceGroupExists(resourceGroup))
+      if (resources.resourceGroupExists(resourceGroup)) {
+        rendering::retireResourceGroupShaders(resourceGroup);
         resources.destroyResourceGroup(resourceGroup);
+      }
       resources.createResourceGroup(resourceGroup);
       const fs::path loadingRoot =
           paths_->contentPath("run3/game/loadingscrs");
@@ -300,6 +308,17 @@ public:
       if (window_->getNumViewports() != 0) {
         viewport_ = window_->getViewport(0);
         previousVisibilityMask_ = viewport_->getVisibilityMask();
+        previousShadowsEnabled_ = viewport_->getShadowsEnabled();
+        // HDR/deferred compositors own scene viewports, so hiding only this
+        // viewport does not stop them rendering a partly constructed map.
+        // In particular, its shadow lights/projectors are not ready yet.
+        auto *chain = Ogre::CompositorManager::getSingleton().getCompositorChain(viewport_);
+        for (auto *instance : chain->getCompositorInstances()) {
+          if (!instance->getEnabled()) continue;
+          suspendedCompositors_.push_back(instance->getCompositor()->getName());
+          instance->setEnabled(false);
+        }
+        viewport_->setShadowsEnabled(false);
         viewport_->setVisibilityMask(0);
       }
       visible_ = true;
@@ -338,6 +357,14 @@ public:
   void dismiss() noexcept {
     if (viewport_ != nullptr) {
       try { viewport_->setVisibilityMask(previousVisibilityMask_); } catch (...) {}
+      try { viewport_->setShadowsEnabled(previousShadowsEnabled_); } catch (...) {}
+      for (const auto &name : suspendedCompositors_) {
+        try {
+          auto *chain = Ogre::CompositorManager::getSingleton().getCompositorChain(viewport_);
+          if (auto *instance = chain->getCompositor(name)) instance->setEnabled(true);
+        } catch (...) {}
+      }
+      suspendedCompositors_.clear();
       viewport_ = nullptr;
     }
     try {
@@ -355,8 +382,10 @@ public:
       if (background_ != nullptr) manager.destroyOverlayElement(background_);
       background_ = nullptr;
       auto &resources = Ogre::ResourceGroupManager::getSingleton();
-      if (resources.resourceGroupExists(resourceGroup))
+      if (resources.resourceGroupExists(resourceGroup)) {
+        rendering::retireResourceGroupShaders(resourceGroup);
         resources.destroyResourceGroup(resourceGroup);
+      }
     } catch (...) {}
     visible_ = false;
     lastRenderedProgress_ = -1.0F;
@@ -377,6 +406,8 @@ private:
   const AppPaths *paths_{};
   Ogre::Viewport *viewport_{};
   std::uint32_t previousVisibilityMask_{0xffffffffU};
+  bool previousShadowsEnabled_{true};
+  std::vector<Ogre::String> suspendedCompositors_;
   Ogre::Overlay *overlay_{};
   Ogre::PanelOverlayElement *background_{};
   Ogre::PanelOverlayElement *bar_{};
@@ -1274,7 +1305,8 @@ void Run3App::setup() {
   }
 
   camera_ = sceneManager_->createCamera("Run3ShellCamera");
-  camera_->setNearClipDistance(5.0F);
+  camera_->setNearClipDistance(10.0F);
+  camera_->setFarClipDistance(100000.0F);
   camera_->setFOVy(Ogre::Degree(static_cast<Ogre::Real>(
       options_.verticalFovDegrees)));
   cameraNode_ = sceneManager_->getRootSceneNode()->createChildSceneNode();
@@ -1282,7 +1314,7 @@ void Run3App::setup() {
   cameraNode_->lookAt(Ogre::Vector3::ZERO, Ogre::Node::TS_WORLD);
   cameraNode_->attachObject(camera_);
   Ogre::Viewport *viewport = getRenderWindow()->addViewport(camera_);
-  viewport->setBackgroundColour(Ogre::ColourValue(0.04F, 0.06F, 0.1F));
+  viewport->setBackgroundColour(Ogre::ColourValue::Black);
   updateAspectRatio();
   lighting_ = std::make_unique<rendering::OgreLighting>(
       *sceneManager_, *camera_, *viewport, options_.lighting);
@@ -1469,14 +1501,9 @@ void Run3App::loadMap(const std::string &mapName) {
     physicsDebug_ = options_.physicsDebug;
     staticMap_->setDebugDraw(physicsDebug_);
     if (semiInfiniteWorld_) semiInfiniteWorld_->setDebugDraw(physicsDebug_);
-    camera_->setNearClipDistance(5.0F);
-    const rendering::ShadowBudget mapShadowBudget = rendering::shadowBudget(
-        options_.lighting.shadows, options_.lighting.pipeline);
-    const float configuredShadowFar = mapShadowBudget.splits > 1
-        ? options_.lighting.directionalShadowDistances[2]
-        : mapShadowBudget.distance;
-    camera_->setFarClipDistance(std::max({100000.0F, configuredShadowFar,
-        rendering::directionalShadowFadeEnd}));
+    const auto clips = gameplay::mapCameraClips(staticMap_->definition());
+    camera_->setNearClipDistance(static_cast<Ogre::Real>(clips.nearDistance));
+    camera_->setFarClipDistance(static_cast<Ogre::Real>(clips.farDistance));
     camera_->setFOVy(Ogre::Degree(static_cast<Ogre::Real>(
         options_.verticalFovDegrees)));
     lighting_->configureMapShadows();

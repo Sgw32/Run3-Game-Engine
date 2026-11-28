@@ -25,14 +25,18 @@ struct Services final : gameplay::IGameServices {
   physics::Vec3 player{};
   physics::Transform platform{{10, 0, 0}, {}};
   std::string failingScript;
+  double fovDegrees{75.0};
   std::vector<gameplay::GameCommand> commands;
   void submit(const gameplay::GameCommand &command) override {
     commands.push_back(command);
+    if (const auto *fov = std::get_if<gameplay::SetRuntimeFov>(&command))
+      fovDegrees = fov->degrees.value_or(75.0);
     const auto *script = std::get_if<gameplay::RunRuntimeScript>(&command);
     if (script != nullptr && script->path == failingScript)
       throw std::runtime_error("fixture script failure");
   }
   physics::Vec3 playerPosition() const override { return player; }
+  double runtimeFovDegrees() const override { return fovDegrees; }
   physics::Vec3 playerHalfExtents() const override { return {}; }
   bool playerStandingOn(gameplay::EntityHandle) const override { return false; }
   std::optional<bool> lightVisible(std::string_view) const override {
@@ -229,6 +233,65 @@ TEST_CASE("Step 8E computer captures backend-neutral input and exits safely",
       {InputEventType::KeyPressed, Key::Escape}));
   CHECK_FALSE(fixture.runtime->presentation().computerFocused);
   CHECK(fixture.services.count<gameplay::RunRuntimeScript>() == 3);
+}
+
+TEST_CASE("Step 8E computer right drag zooms and restores the entry FOV",
+          "[step8e][computer]") {
+  ReadyFixture fixture;
+  fixture.runtime->start();
+  fixture.services.fovDegrees = 92.0;
+  const auto terminal = fixture.registry.findFirst("terminal");
+  REQUIRE(terminal.has_value());
+  REQUIRE(fixture.runtime->interact(*terminal));
+  InputEvent move{InputEventType::MouseMoved};
+  move.deltaY = -20;
+  REQUIRE(fixture.runtime->handleInput(move));
+  CHECK(fixture.services.fovDegrees == 92.0);
+  REQUIRE(fixture.runtime->handleInput(
+      {InputEventType::MousePressed, Key::Unknown, MouseButton::Left}));
+  REQUIRE(fixture.runtime->handleInput(move));
+  CHECK(fixture.services.fovDegrees == 92.0);
+  const InputEvent press{InputEventType::MousePressed, Key::Unknown,
+                         MouseButton::Right};
+  REQUIRE(fixture.runtime->handleInput(press));
+  REQUIRE(fixture.runtime->handleInput(move));
+  CHECK(fixture.services.fovDegrees == 72.0);
+  REQUIRE(fixture.runtime->handleInput(move));
+  CHECK(fixture.services.fovDegrees == 52.0);
+  move.deltaY = 10;
+  REQUIRE(fixture.runtime->handleInput(move));
+  CHECK(fixture.services.fovDegrees == 62.0);
+  move.deltaY = -1000;
+  REQUIRE(fixture.runtime->handleInput(move));
+  CHECK(fixture.services.fovDegrees == 1.0);
+  move.deltaY = 1000;
+  REQUIRE(fixture.runtime->handleInput(move));
+  CHECK(fixture.services.fovDegrees == 179.0);
+  REQUIRE(fixture.runtime->handleInput(
+      {InputEventType::MouseReleased, Key::Unknown, MouseButton::Right}));
+  REQUIRE(fixture.runtime->handleInput(move));
+  CHECK(fixture.services.fovDegrees == 179.0);
+  REQUIRE(fixture.runtime->handleInput(press));
+  static_cast<void>(fixture.runtime->handleInput({InputEventType::FocusLost}));
+  REQUIRE(fixture.runtime->handleInput(move));
+  CHECK(fixture.services.fovDegrees == 179.0);
+
+  SECTION("Escape") {
+    REQUIRE(fixture.runtime->handleInput(
+        {InputEventType::KeyPressed, Key::Escape}));
+  }
+  SECTION("Lua shutdown") {
+    static_cast<void>(fixture.runtime->dispatchScriptCall(
+        {"display", "shutdown", {}}));
+  }
+  SECTION("Map unload") { fixture.runtime->unload(false); }
+  CHECK(fixture.services.fovDegrees == 92.0);
+  CHECK_FALSE(fixture.runtime->presentation().computerFocused);
+  if (fixture.runtime->started()) {
+    REQUIRE(fixture.runtime->interact(*terminal));
+    REQUIRE(fixture.runtime->handleInput(move));
+    CHECK(fixture.services.fovDegrees == 92.0);
+  }
 }
 
 TEST_CASE("Step 8E Lua shutdown exits the active computer",

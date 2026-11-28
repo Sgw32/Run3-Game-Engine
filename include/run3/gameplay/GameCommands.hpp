@@ -157,6 +157,14 @@ struct SetRuntimeFov {
   // An empty value restores the configured gameplay FOV.
   std::optional<double> degrees;
 };
+struct SetRuntimeNearClip {
+  // Centimeters. Empty restores the legacy player default (10 cm).
+  std::optional<double> distance;
+};
+struct SetRuntimeFarClip {
+  // Centimeters; zero means infinite. Empty restores 100,000 cm.
+  std::optional<double> distance;
+};
 struct SetRuntimeCompositor {
   std::string name;
   bool enabled{};
@@ -263,6 +271,7 @@ using GameCommand =
                   SetRuntimeInventoryEnabled,
                   SetRuntimeFlashlightAllowed, ToggleRuntimeFlashlight, SetNpcFlashlight,
                   SetRuntimeFov,
+                  SetRuntimeNearClip, SetRuntimeFarClip,
                   SetRuntimeCompositor,
                  SetRuntimeShaderParameter, SetRuntimeEffectEnabled,
                  SetRuntimeEmitterEnabled,

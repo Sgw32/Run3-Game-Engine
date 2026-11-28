@@ -1,6 +1,7 @@
 #include <run3/gameplay/StaticMap.hpp>
 #include <run3/rendering/Environment.hpp>
 #include <run3/rendering/OgreLighting.hpp>
+#include <run3/rendering/OgreResourceCleanup.hpp>
 #include <OgreLight.h>
 
 #include <run3/content/MapDefinition.hpp>
@@ -673,9 +674,9 @@ public:
       const auto material = values.find("material");
       environment_->setSky({true,
                             material == values.end() ? std::string{} : material->second,
-                            50000.0F});
+                            static_cast<float>(number(values, "distance", 5000.0))});
     } else {
-      environment_->setSky({});
+      environment_->setSky({true, {}, 5000.0F});
     }
     if (water != nullptr) {
       const auto values = attributes(*water);
@@ -743,10 +744,8 @@ public:
                                    entityMaterial->second);
         }
       }
-      for (const content::AuthoredElement &child : element.children) {
-        if (child.tag != "subentity" && child.tag != "subnocollide") {
-          continue;
-        }
+      for (const auto *entry : mapSubmeshOverrides(*definition_, element)) {
+        const auto &child = *entry;
         const auto childValues = attributes(child);
         const auto material = childValues.find("materialName");
         const auto index = childValues.find("index");
@@ -981,17 +980,7 @@ public:
     if (manager.resourceGroupExists(resourceGroup_)) {
       // RTSS owns generated pass state separately from Ogre's resources. Drop
       // those references before the group destroys/reuses material names.
-      auto &materials = Ogre::MaterialManager::getSingleton();
-      auto iterator = materials.getResourceIterator();
-      std::vector<Ogre::MaterialPtr> retiring;
-      while(iterator.hasMoreElements()) {
-        auto resource=iterator.getNext();
-        if(resource->getGroup()==resourceGroup_)
-          retiring.push_back(Ogre::static_pointer_cast<Ogre::Material>(resource));
-      }
-      if(auto *generator=Ogre::RTShader::ShaderGenerator::getSingletonPtr())
-        for(const auto &material:retiring) generator->removeAllShaderBasedTechniques(*material);
-      retiring.clear();
+      rendering::retireResourceGroupShaders(resourceGroup_);
       manager.destroyResourceGroup(resourceGroup_);
     }
   }

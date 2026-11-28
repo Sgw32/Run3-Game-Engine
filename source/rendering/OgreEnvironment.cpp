@@ -49,8 +49,18 @@ Ogre::MaterialPtr makeFallbackSky() {
   Ogre::Pass *pass = material->createTechnique()->createPass();
   pass->setLightingEnabled(false);
   pass->setDepthWriteEnabled(false);
-  pass->setDiffuse(0.10F, 0.18F, 0.30F, 1.0F);
-  pass->setSelfIllumination(0.10F, 0.18F, 0.30F);
+  pass->setDiffuse(Ogre::ColourValue::White);
+  pass->setSelfIllumination(Ogre::ColourValue::White);
+  auto &textures = Ogre::TextureManager::getSingleton();
+  auto cube = textures.createManual("Run3/BlackSkyCube", groupName,
+      Ogre::TEX_TYPE_CUBE_MAP, 1, 1, 0, Ogre::PF_BYTE_RGBA, Ogre::TU_DEFAULT);
+  std::array<unsigned char, 4> black{0, 0, 0, 255};
+  for (unsigned face = 0; face < 6; ++face)
+    cube->getBuffer(face, 0)->blitFromMemory(
+        Ogre::PixelBox(1, 1, 1, Ogre::PF_BYTE_RGBA, black.data()));
+  auto *unit = pass->createTextureUnitState();
+  unit->setTexture(cube);
+  unit->setTextureAddressingMode(Ogre::TextureUnitState::TAM_CLAMP);
   material->load();
   return material;
 }
@@ -215,7 +225,7 @@ public:
       effective = makeFallbackSky()->getName();
       Ogre::LogManager::getSingleton().logMessage(
           "Step 9A sky material '" + requested +
-          "' is unavailable; using visible portable fallback");
+          "' is unavailable; using black sky cube");
     }
     if (Ogre::MaterialPtr material = materials.getByName(effective))
       normalizeLegacyCube(*material);

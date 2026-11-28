@@ -13,6 +13,7 @@
 #include <run3/gameplay/PlayerController.hpp>
 #include <run3/gameplay/StaticMap.hpp>
 #include <run3/rendering/OgreLighting.hpp>
+#include <run3/rendering/OgreOverlayCleanup.hpp>
 #include <run3/scripting/ScriptEngine.hpp>
 #include <run3/ui/Ui.hpp>
 
@@ -1196,8 +1197,28 @@ public:
     }
     Ogre::DataStreamPtr data(OGRE_NEW Ogre::FileStreamDataStream(
         path.filename().string(), &source, false));
-    Ogre::ScriptCompilerManager::getSingleton().parseScript(
-        data, "Run3Step6BContent");
+    auto &overlays = Ogre::OverlayManager::getSingleton();
+    std::set<Ogre::String> existing;
+    auto iterator = overlays.getOverlayIterator();
+    while (iterator.hasMoreElements())
+      existing.insert(iterator.getNext()->getName());
+    const auto rememberCreatedOverlays = [&] {
+      auto created = overlays.getOverlayIterator();
+      while (created.hasMoreElements()) {
+        const auto &name = created.getNext()->getName();
+        if (existing.count(name) == 0) ownedOverlayNames.insert(name);
+      }
+    };
+    try {
+      // Use the compiler directly: OverlayManager caches script filenames
+      // permanently and otherwise refuses to recreate a retired map overlay.
+      Ogre::ScriptCompilerManager::getSingleton().parseScript(
+          data, "Run3Step6BContent");
+    } catch (...) {
+      rememberCreatedOverlays();
+      throw;
+    }
+    rememberCreatedOverlays();
   }
 
   void setHudVisible(const bool visible) {
@@ -1218,12 +1239,7 @@ public:
             Ogre::FontManager::getSingleton().parseScript(data,
                                                         "Run3Step6BContent");
           }
-          const auto path = paths.contentPath("run3/game/hud/game_hud.overlay");
-          std::ifstream source(path, std::ios::binary);
-          if (!source) throw std::runtime_error("missing legacy HUD overlay");
-          Ogre::DataStreamPtr data(OGRE_NEW Ogre::FileStreamDataStream(
-              path.filename().string(), &source, false));
-          overlays.parseScript(data, "Run3Step6BContent");
+          parseHudScript("run3/game/hud/game_hud.overlay");
         }
         hudOverlay = overlays.getByName("Run3/HUD");
         if (hudOverlay == nullptr)
@@ -1415,6 +1431,19 @@ public:
     if (crosshairOverlay != nullptr) {
       try { crosshairOverlay->hide(); } catch (...) {}
     }
+    for (const auto &name : ownedOverlayNames) {
+      try {
+        if (auto *overlay = Ogre::OverlayManager::getSingleton().getByName(name))
+          rendering::destroyOverlayTree(*overlay);
+      } catch (...) {}
+    }
+    ownedOverlayNames.clear();
+    hudOverlay = nullptr;
+    crosshairOverlay = nullptr;
+    gameTextOverlay = nullptr;
+    gameTextElement = nullptr;
+    creditsOverlay = nullptr;
+    creditsElement = nullptr;
     gameTextSeconds = 0.0;
     gameTextTyped = false;
     gameTextTypedValue.clear();
@@ -1958,6 +1987,7 @@ public:
   std::optional<CreditsRoll> credits;
   Ogre::OverlayElement *gameTextElement{};
   Ogre::Overlay *hudOverlay{};
+  std::set<Ogre::String> ownedOverlayNames;
   Ogre::Overlay *crosshairOverlay{};
   bool gameplayCursorVisible{true};
   double gameTextSeconds{};
@@ -2315,6 +2345,18 @@ void OgreSequenceServices::submit(const GameCommand &command) {
             }
             impl_->camera->setFOVy(Ogre::Degree(
                 static_cast<Ogre::Real>(degrees)));
+          },
+          [this](const SetRuntimeNearClip &value) {
+            const double distance = value.distance.value_or(10.0);
+            if (!std::isfinite(distance) || distance <= 0.0)
+              throw std::invalid_argument("near clip distance must be finite and positive");
+            impl_->camera->setNearClipDistance(static_cast<Ogre::Real>(distance));
+          },
+          [this](const SetRuntimeFarClip &value) {
+            const double distance = value.distance.value_or(100000.0);
+            if (!std::isfinite(distance) || distance < 0.0)
+              throw std::invalid_argument("far clip distance must be finite and nonnegative");
+            impl_->camera->setFarClipDistance(static_cast<Ogre::Real>(distance));
           },
           [this](const SetRuntimeCompositor &value) {
             if (impl_->lighting == nullptr)

@@ -897,6 +897,43 @@ TEST_CASE("Step 8C legacy FOV bindings return a number and drive the camera serv
   CHECK_FALSE(commands[1].degrees.has_value());
 }
 
+TEST_CASE("Step 8C Lua clipping setters and resets drive typed camera commands",
+          "[step8c][lua][clipping]") {
+  FixtureRuntime fixture;
+  scripting::ScriptEngine scripts(
+      {fixture.paths.contentRoot(), fixture.paths.userRoot(), 10000},
+      [&fixture](const scripting::ScriptCall &call) {
+        return fixture.runtime->dispatchScriptCall(call);
+      });
+  REQUIRE_NOTHROW(scripts.executeText(
+      "setNearClipDist('1'); setNearClipDist(2.5); "
+      "setFarClipDist('20000'); setFarClipDist(0); "
+      "resetNearClipDist('5'); resetFarClipDist('20000'); "
+      "resetNearClipDist(); resetFarClipDist()", "clip-compat.lua"));
+  REQUIRE(fixture.services.commands.size() == 8);
+  const auto near = [&](std::size_t i) {
+    return std::get<gameplay::SetRuntimeNearClip>(fixture.services.commands.at(i)).distance;
+  };
+  const auto far = [&](std::size_t i) {
+    return std::get<gameplay::SetRuntimeFarClip>(fixture.services.commands.at(i)).distance;
+  };
+  CHECK(near(0) == 1.0);
+  CHECK(near(1) == 2.5);
+  CHECK(far(2) == 20000.0);
+  CHECK(far(3) == 0.0);
+  CHECK_FALSE(near(4).has_value());
+  CHECK_FALSE(far(5).has_value());
+  CHECK_FALSE(near(6).has_value());
+  CHECK_FALSE(far(7).has_value());
+  for (const auto *invalid : {"setNearClipDist(0)", "setNearClipDist(-1)",
+                              "setFarClipDist(-1)", "setNearClipDist()",
+                              "setFarClipDist('invalid')", "setNearClipDist('nan')"}) {
+    CAPTURE(invalid);
+    CHECK_THROWS(scripts.executeText(invalid, "invalid-clip.lua"));
+  }
+  CHECK(fixture.services.commands.size() == 8);
+}
+
 TEST_CASE("Step 8C legacy flashlight bindings remain typed",
           "[step8c][lua][flashlight]") {
   FixtureRuntime fixture;

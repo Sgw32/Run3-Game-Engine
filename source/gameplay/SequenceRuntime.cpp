@@ -996,6 +996,8 @@ public:
   void enterComputer(Record &record) {
     if (activeComputer == &record) return;
     exitComputer();
+    computerEntryFov = services->runtimeFovDegrees();
+    computerZoomHeld = false;
     activeComputer = &record;
     presentationState.activeComputer = record.publicState.name;
     presentationState.computerFocused = true;
@@ -1017,6 +1019,7 @@ public:
     if (activeComputer == nullptr) return false;
     Record *record = activeComputer;
     activeComputer = nullptr;
+    computerZoomHeld = false;
     std::exception_ptr failure;
     try {
       services->submit(SetComputerPresentation{record->publicState.handle,
@@ -1024,6 +1027,8 @@ public:
                                                 record->allowVirtualDisplay});
     } catch (...) { failure = std::current_exception(); }
     try { submitScript(record->definition->source, record->shutdownScript); }
+    catch (...) { if (!failure) failure = std::current_exception(); }
+    try { services->submit(SetRuntimeFov{computerEntryFov}); }
     catch (...) { if (!failure) failure = std::current_exception(); }
     presentationState.activeComputer.clear();
     presentationState.computerFocused = false;
@@ -1459,6 +1464,8 @@ public:
   std::vector<Cutscene> cutscenes;
   Cutscene *activeCutscene{};
   Record *activeComputer{};
+  double computerEntryFov{75.0};
+  bool computerZoomHeld{};
   bool hudEnabled{true};
   SequencePresentationState presentationState;
   std::string playerParent;
@@ -1485,6 +1492,20 @@ void SequenceRuntime::unload(bool runOnExit) { impl_->unload(runOnExit); }
 
 bool SequenceRuntime::handleInput(const InputEvent &event) {
   if (impl_->activeComputer != nullptr) {
+    if (event.type == InputEventType::FocusLost)
+      impl_->computerZoomHeld = false;
+    if (event.mouseButton == MouseButton::Right) {
+      if (event.type == InputEventType::MousePressed)
+        impl_->computerZoomHeld = true;
+      else if (event.type == InputEventType::MouseReleased)
+        impl_->computerZoomHeld = false;
+    }
+    if (event.type == InputEventType::MouseMoved &&
+        impl_->computerZoomHeld && event.deltaY != 0) {
+      // Original Player::mouseMoved uses one degree per vertical mouse pixel.
+      impl_->services->submit(SetRuntimeFov{std::clamp(
+          impl_->services->runtimeFovDegrees() + event.deltaY, 1.0, 179.0)});
+    }
     if (event.type == InputEventType::KeyPressed && event.key == Key::Escape)
       return impl_->exitComputer();
     if (event.type == InputEventType::KeyPressed ||
@@ -1773,6 +1794,20 @@ SequenceRuntime::dispatchScriptCall(const scripting::ScriptCall &call) {
       impl_->services->submit(SetRuntimeFov{argumentNumber(call, 0)});
     } else if (call.name == "resetFov") {
       impl_->services->submit(SetRuntimeFov{std::nullopt});
+    } else if (call.name == "setNearClipDist") {
+      const double distance = argumentNumber(call, 0);
+      if (distance <= 0)
+        throw std::invalid_argument("near clip distance must be positive");
+      impl_->services->submit(SetRuntimeNearClip{distance});
+    } else if (call.name == "setFarClipDist") {
+      const double distance = argumentNumber(call, 0);
+      if (distance < 0)
+        throw std::invalid_argument("far clip distance must be nonnegative");
+      impl_->services->submit(SetRuntimeFarClip{distance});
+    } else if (call.name == "resetNearClipDist") {
+      impl_->services->submit(SetRuntimeNearClip{std::nullopt});
+    } else if (call.name == "resetFarClipDist") {
+      impl_->services->submit(SetRuntimeFarClip{std::nullopt});
     } else if (call.name == "dssao") {
       // The legacy binding's name is historical: it calls disableSSAO().
       impl_->services->submit(SetRuntimeCompositor{"ssao", false});

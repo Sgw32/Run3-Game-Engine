@@ -12,13 +12,15 @@ public:
                      Ogre::Node &bone)
       : node_(&node), owner_(&owner), bone_(&bone),
         position_(node.getPosition()), orientation_(node.getOrientation()),
-        authoredOrientation_(node._getDerivedOrientation()) {}
+        authoredOffset_(node.getPosition()),
+        authoredOrientation_(node.getOrientation()) {}
 
   void update() const {
     const auto position =
-        owner_->convertLocalToWorldPosition(bone_->_getDerivedPosition());
-    const auto orientation = owner_->_getDerivedOrientation() *
-        bone_->_getDerivedOrientation() * authoredOrientation_;
+        authoredOffset_ + owner_->convertLocalToWorldPosition(bone_->_getDerivedPosition());
+    // PhysObject::updateAttached uses deltaQuat * bone orientation. The
+    // authored correction precedes the bone rotation and excludes NPC yaw.
+    const auto orientation = authoredOrientation_ * bone_->_getDerivedOrientation();
     if (auto *parent = node_->getParent()) {
       node_->setPosition(parent->convertWorldToLocalPosition(position));
       node_->setOrientation(parent->convertWorldToLocalOrientation(orientation));
@@ -40,6 +42,7 @@ private:
   Ogre::Node *bone_;
   Ogre::Vector3 position_;
   Ogre::Quaternion orientation_;
+  Ogre::Vector3 authoredOffset_;
   Ogre::Quaternion authoredOrientation_;
 };
 

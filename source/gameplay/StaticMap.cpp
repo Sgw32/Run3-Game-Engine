@@ -9,6 +9,7 @@
 #include <run3/gameplay/EntityRegistry.hpp>
 #include <run3/gameplay/LegacyMaterialCatalog.hpp>
 #include <run3/gameplay/MapRuntimeAdapter.hpp>
+#include <run3/gameplay/ImportedAssetLoader.hpp>
 
 #include <OgreAxisAlignedBox.h>
 #include <OgreEntity.h>
@@ -324,6 +325,7 @@ public:
     }
 
     registerResources(*options.paths, options.resourceProfile);
+    importedAssets_ = std::make_unique<ImportedAssetLoader>(*options.paths, resourceGroup_, options.lighting);
     reportProgress(0.24F);
     meshLodBias_ = options.meshLodBias;
     const std::string materialDirectory =
@@ -713,8 +715,7 @@ public:
     try {
       const std::uint64_t objectKey = sequence_++;
       Ogre::Entity *entity = sceneManager_->createEntity(
-          "Run3Step8BEntity/" + std::to_string(objectKey), meshIt->second,
-          resourceGroup_);
+          "Run3Step8BEntity/" + std::to_string(objectKey), importedAssets_->load(meshIt->second));
       entity->setMeshLodBias(static_cast<Ogre::Real>(meshLodBias_));
       if (const auto unsafe = unsafeMeshReason(entity->getMesh().get())) {
         sceneManager_->destroyEntity(entity);
@@ -732,7 +733,8 @@ public:
         if (legacy != generatedMaterialSources_.end()) {
           const std::string legacyName = legacy->second;
           assignCompatibleMaterial(subEntity, legacyName);
-        } else if (!subEntityHasNormals(subEntity)) {
+        } else if (!importedAssets_->ownsMaterial(subEntity->getMaterialName()) &&
+                   !subEntityHasNormals(subEntity)) {
           subEntity->setMaterialName("BaseWhiteNoLighting");
         }
       }
@@ -951,6 +953,10 @@ public:
 
   void assignCompatibleMaterial(Ogre::SubEntity *subEntity,
                                 const std::string &legacyName) {
+    if (importedAssets_ && importedAssets_->ownsMaterial(legacyName)) {
+      subEntity->setMaterialName(legacyName, resourceGroup_);
+      return;
+    }
     bool tangents = false;
     const auto material = materialCatalog_.find(legacyName);
     if (material && !material->surface.normalMap.name.empty() &&
@@ -1251,6 +1257,7 @@ public:
       }
     }
     stats_ = {};
+    importedAssets_.reset();
     compatibleMaterials_.clear();
     generatedMaterialSources_.clear();
     unresolvedMaterials_.clear();
@@ -1317,6 +1324,7 @@ public:
   std::vector<AxisAlignedVolume> ladders_;
   LegacyMaterialCatalog materialCatalog_;
   std::unordered_map<std::string, Ogre::MaterialPtr> compatibleMaterials_;
+  std::unique_ptr<ImportedAssetLoader> importedAssets_;
   std::unordered_map<std::string, std::string> generatedMaterialSources_;
   std::set<std::string> unresolvedMaterials_;
   double meshLodBias_{1.0};
@@ -1456,6 +1464,10 @@ bool StaticMap::setNamedObjectFrozen(std::string_view name, bool frozen) {
 
 void StaticMap::prepareParticleSystem(Ogre::ParticleSystem &system) {
   implementation_->prepareParticleSystem(system);
+}
+
+Ogre::MeshPtr StaticMap::loadMesh(const std::string &source) {
+  return implementation_->importedAssets_->load(source);
 }
 
 bool StaticMap::setNamedObjectMaterial(std::string_view name,

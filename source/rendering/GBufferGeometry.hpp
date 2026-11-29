@@ -52,12 +52,13 @@ public:
     stage.assign(Vector4(1),shadow0);
     stage.assign(Vector4(1),shadow1);
     if(auto factor=fragment->getLocalParameter("lShadowFactor")) {
-      stage.assign({In(factor),At(0),Out(shadow0).x()});
-      stage.assign({In(factor),At(1),Out(shadow0).y()});
-      stage.assign({In(factor),At(2),Out(shadow0).z()});
-      stage.assign({In(factor),At(3),Out(shadow0).w()});
-      stage.assign({In(factor),At(4),Out(shadow1).x()});
-      stage.assign({In(factor),At(5),Out(shadow1).y()});
+      const auto count = factor->getSize();
+      if (count > 0) stage.assign({In(factor),At(0),Out(shadow0).x()});
+      if (count > 1) stage.assign({In(factor),At(1),Out(shadow0).y()});
+      if (count > 2) stage.assign({In(factor),At(2),Out(shadow0).z()});
+      if (count > 3) stage.assign({In(factor),At(3),Out(shadow0).w()});
+      if (count > 4) stage.assign({In(factor),At(4),Out(shadow1).x()});
+      if (count > 5) stage.assign({In(factor),At(5),Out(shadow1).y()});
     }
     return true;
   }

@@ -380,7 +380,12 @@ void OgreLighting::configureLegacyCompositors(
                                       programCache, textureQuality);
 }
 
-void OgreLighting::configureMapShadows() { impl_->configureMapShadows(); }
+void OgreLighting::configureMapShadows() {
+  impl_->configureMapShadows();
+  // Deferred schemes are created before the map's lights are known. Rebuild
+  // their shadow stage after choosing directional PSSM vs multi-light shadows.
+  if (impl_->post) impl_->post->configureMapShadows();
+}
 
 void OgreLighting::configureMaterial(Ogre::Material &material,
                                     const MaterialDescription &description,
@@ -535,7 +540,7 @@ void OgreLighting::configureMaterial(Ogre::Material &material,
     }
   }
   if (!description.specularMap.name.empty() || !description.aoMap.name.empty() ||
-      !description.lightmap.name.empty()) {
+      !description.lightmap.name.empty() || !description.emissiveMap.name.empty()) {
     auto *maps=static_cast<SurfaceMaps *>(generator.createSubRenderState("Run3SurfaceMaps"));
     maps->pbr=lit && settings.pipeline==LightingPipeline::Pbr;
     maps->unlitTint=false;
@@ -548,6 +553,14 @@ void OgreLighting::configureMaterial(Ogre::Material &material,
     if(!description.specularMap.name.empty())
       maps->specularIndex=dataMap(description.specularMap.name);
     if(!description.aoMap.name.empty()) maps->aoIndex=dataMap(description.aoMap.name);
+    if (!description.emissiveMap.name.empty()) {
+      maps->emissiveTint = Ogre::Vector3(description.emissive[0], description.emissive[1], description.emissive[2]);
+      pass->setSelfIllumination(Ogre::ColourValue::Black);
+      maps->emissiveIndex = dataMap(description.emissiveMap.name);
+      pass->getTextureUnitState(static_cast<unsigned short>(maps->emissiveIndex))
+          ->setHardwareGammaEnabled(settings.pipeline == LightingPipeline::Pbr ||
+                                    settings.pipeline == LightingPipeline::Deferred);
+    }
     if (!description.lightmap.name.empty()) {
       maps->lightmapIndex=dataMap(description.lightmap.name);
       maps->lightmapTexCoordSet=description.lightmapTexCoordSet;
@@ -562,7 +575,7 @@ void OgreLighting::configureMaterial(Ogre::Material &material,
   if(settings.pipeline == LightingPipeline::Deferred) {
     LightingPost::configureDeferred(material,description.surface,lit,
                                    !description.reflectionMap.name.empty(),
-                                   !description.lightmap.name.empty());
+                                   !description.lightmap.name.empty() || !description.emissiveMap.name.empty());
     if(auto *deferred=generator.getRenderState("Run3/GBuffer",material,0)) {
       if(auto *normal=state->getSubRenderState(Ogre::RTShader::SRS_NORMALMAP)) {
         auto *copy=generator.createSubRenderState(Ogre::RTShader::SRS_NORMALMAP);

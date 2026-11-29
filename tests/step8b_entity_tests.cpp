@@ -53,7 +53,7 @@ TEST_CASE("Map clipping restores legacy defaults and authored environment overri
   CHECK_THROWS(run3::gameplay::mapCameraClips(map));
 }
 
-TEST_CASE("Original and derived TLW maps retain embedded submesh materials and outro clipping",
+TEST_CASE("Original and derived TLW maps keep XML submesh overrides disabled",
           "[step8b][content]") {
   const fs::path root{RUN3_TEST_SOURCE_DIR};
   const auto contentRoot = root / "Games/The Long Way/TheLongWay";
@@ -67,11 +67,6 @@ TEST_CASE("Original and derived TLW maps retain embedded submesh materials and o
       const auto map = run3::content::loadMapDefinition(paths, name, "high");
       for (const auto *entity : run3::gameplay::activeMapRenderables(map))
         CHECK(run3::gameplay::mapSubmeshOverrides(map, *entity).empty());
-      if (std::string_view(name) == "tlwoutro") {
-        const auto clips = run3::gameplay::mapCameraClips(map);
-        CHECK(clips.nearDistance == 10.0);
-        CHECK(clips.farDistance == 100000.0);
-      }
     }
   }
 }

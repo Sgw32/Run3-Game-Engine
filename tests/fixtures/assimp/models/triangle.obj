@@ -1,0 +1,11 @@
+mtllib triangle.mtl
+o Triangle
+v -50 0 0
+v 50 0 0
+v 0 100 0
+vt 0 0
+vt 1 0
+vt 0.5 1
+vn 0 0 1
+usemtl SharedName
+f 1/1/1 2/2/1 3/3/1

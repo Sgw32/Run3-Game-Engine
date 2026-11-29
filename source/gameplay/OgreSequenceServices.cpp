@@ -706,13 +706,11 @@ public:
           "Run3Step8CEntity/" + std::to_string(spec.handle.id.value);
       try {
         if (spec.kind == RuntimeEntityKind::Npc) {
-          const auto mesh = Ogre::MeshManager::getSingleton().load(
-              spec.mesh, Ogre::ResourceGroupManager::AUTODETECT_RESOURCE_GROUP_NAME);
+          const auto mesh = staticMap->loadMesh(spec.mesh);
           prepareFacialPoseLayout(*mesh);
         }
         presentation.entity = sceneManager->createEntity(
-            objectName, spec.mesh,
-            Ogre::ResourceGroupManager::AUTODETECT_RESOURCE_GROUP_NAME);
+            objectName, staticMap->loadMesh(spec.mesh));
       } catch (const Ogre::Exception &error) {
         throw std::runtime_error("entity '" + spec.name + "' mesh '" + spec.mesh +
                                  "': " + error.getDescription());
@@ -821,8 +819,7 @@ public:
           part.entity = sceneManager->createEntity(
               "Run3Step8CPart/" + std::to_string(spec.handle.id.value) + "/" +
                   suffix,
-              partSpec.mesh,
-              Ogre::ResourceGroupManager::AUTODETECT_RESOURCE_GROUP_NAME);
+              staticMap->loadMesh(partSpec.mesh));
           staticMap->applyCompatibleMaterials(*part.entity, partSpec.material);
           part.entity->setMeshLodBias(static_cast<Ogre::Real>(meshLodBias));
           part.node = stored.node->createChildSceneNode(

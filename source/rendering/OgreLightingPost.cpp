@@ -204,6 +204,25 @@ public:
 LightingPost::LightingPost(Ogre::SceneManager &s,Ogre::Camera &c,Ogre::Viewport &v,LightingSettings config)
     :impl_(std::make_unique<Impl>(s,c,v,config)) { impl_->initialise(); }
 LightingPost::~LightingPost()=default;
+void LightingPost::configureMapShadows() {
+  if (!impl_->deferred) return;
+  auto &generator = Ogre::RTShader::ShaderGenerator::getSingleton();
+  const auto *source = generator.getRenderState(Ogre::MSN_SHADERGEN);
+  for (const auto *scheme : {gbuffer, transparent}) {
+    auto *target = generator.getRenderState(scheme);
+    target->setLightCount(source->getLightCount());
+    target->setLightCountAutoUpdate(source->getLightCountAutoUpdate());
+    for (const auto &type : {Ogre::RTShader::SRS_SHADOW_MAPPING,
+                            Ogre::String("Run3ShadowDistanceFade")}) {
+      if (auto *state = source->getSubRenderState(type)) {
+        auto *copy = generator.createSubRenderState(type);
+        copy->copyFrom(*state);
+        target->addTemplateSubRenderState(copy);
+      }
+    }
+    generator.invalidateScheme(scheme);
+  }
+}
 nlohmann::json LightingPost::report() const {
   nlohmann::json result;
   result["hdr_batches"]=impl_->instance->getRenderTarget("hdr")->getStatistics().batchCount;

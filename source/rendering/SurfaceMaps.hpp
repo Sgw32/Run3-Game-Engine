@@ -12,6 +12,8 @@ class SurfaceMaps final : public Ogre::RTShader::SubRenderState {
 public:
   int specularIndex{-1}, aoIndex{-1};
   int lightmapIndex{-1};
+  int emissiveIndex{-1};
+  Ogre::Vector3 emissiveTint{1, 1, 1};
   unsigned lightmapTexCoordSet{1};
   bool lightmapModulatesLighting{};
   bool pbr{};
@@ -25,6 +27,8 @@ public:
     specularIndex=other.specularIndex;aoIndex=other.aoIndex;pbr=other.pbr;
     unlitTint=other.unlitTint;
     lightmapIndex=other.lightmapIndex;
+    emissiveIndex=other.emissiveIndex;
+    emissiveTint=other.emissiveTint;
     lightmapTexCoordSet=other.lightmapTexCoordSet;
     lightmapModulatesLighting=other.lightmapModulatesLighting;
   }
@@ -75,7 +79,7 @@ public:
         stage.add(In(output).xyz(),In(texel).xyz(),Out(output).xyz());
       }
     }
-    if (specularIndex < 0 && aoIndex < 0) return true;
+    if (specularIndex < 0 && aoIndex < 0 && emissiveIndex < 0) return true;
     auto outUv=vertex->getOutputParameter(Parameter::SPC_TEXTURE_COORDINATE0,GCT_FLOAT2);
     if(!outUv) {
       auto uv=vertex->resolveInputParameter(Parameter::SPC_TEXTURE_COORDINATE0,GCT_FLOAT2);
@@ -84,6 +88,15 @@ public:
     }
     auto uv=fragment->resolveInputParameter(outUv);
     ps->addDependency("FFPLib_Texturing");
+    if (emissiveIndex >= 0) {
+      auto sampler=ps->resolveParameter(GCT_SAMPLER2D,"run3Emissive",emissiveIndex);
+      auto texel=fragment->resolveLocalParameter(GCT_FLOAT4,"run3EmissiveTexel");
+      auto output=fragment->resolveOutputParameter(Parameter::SPC_COLOR_DIFFUSE);
+      fragment->getStage(FFP_PS_SAMPLING).sampleTexture(sampler,uv,texel);
+      fragment->getStage(FFP_PS_SAMPLING+1).mul(In(texel).xyz(),emissiveTint,Out(texel).xyz());
+      fragment->getStage(pbr ? FFP_PS_PBR_LIGHTING_END+2 : FFP_PS_COLOUR_END+3)
+          .add(In(output).xyz(),In(texel).xyz(),Out(output).xyz());
+    }
     if(specularIndex>=0) {
       auto sampler=ps->resolveParameter(GCT_SAMPLER2D,"run3Specular",specularIndex);
       auto texel=fragment->resolveLocalParameter(GCT_FLOAT4,"run3SpecularTexel");

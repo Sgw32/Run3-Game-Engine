@@ -10,3 +10,9 @@
 [submodule "Run3Ogitor"]
 	path = Run3Ogitor
 	url = https://github.com/PHOL-LABS/Run3Ogitor.git
+[submodule "ogre-assimp"]
+	path = ogre-assimp
+	url = https://github.com/OGRECave/ogre-assimp.git
+[submodule "assimp"]
+	path = assimp
+	url = https://github.com/assimp/assimp.git

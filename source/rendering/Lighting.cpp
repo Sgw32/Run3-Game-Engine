@@ -58,7 +58,8 @@ std::vector<std::string> resolveMaterial(
   std::vector<std::string> warnings = material.compatibilityNotes;
   for (auto *slot : {&material.diffuseMap, &material.normalMap,
                     &material.specularMap, &material.metalRoughnessMap,
-                    &material.aoMap, &material.reflectionMap, &material.lightmap}) {
+                    &material.aoMap, &material.reflectionMap, &material.lightmap,
+                    &material.emissiveMap}) {
     if (!slot->name.empty() &&
         std::find(available.begin(), available.end(), slot->name) == available.end()) {
       warnings.push_back(material.name + ": missing texture '" + slot->name +

@@ -38,6 +38,7 @@ struct MaterialDescription {
   float diffuseScrollU{}, diffuseScrollV{}, diffuseRotate{};
   std::vector<TextureWaveAnimation> diffuseWaveAnimations;
   TextureSlot normalMap, specularMap, metalRoughnessMap, aoMap;
+  TextureSlot emissiveMap{{}, ColourSpace::Srgb};
   TextureSlot lightmap;
   unsigned lightmapTexCoordSet{1};
   bool lightmapModulatesLighting{};

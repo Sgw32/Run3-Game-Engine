@@ -48,6 +48,20 @@ find_package(tinyxml2 CONFIG REQUIRED)
 find_package(Threads REQUIRED)
 find_path(MINIAUDIO_INCLUDE_DIR miniaudio.h REQUIRED)
 
+# Import the user-controlled modern Assimp checkout; do not substitute an older
+# package to satisfy the archived OgreAssimp build scripts.
+set(ASSIMP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_ASSIMP_TOOLS OFF CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_SAMPLES OFF CACHE BOOL "" FORCE)
+set(ASSIMP_INSTALL OFF CACHE BOOL "" FORCE)
+set(ASSIMP_NO_EXPORT ON CACHE BOOL "" FORCE)
+set(ASSIMP_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_ZLIB ON CACHE BOOL "" FORCE)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+add_subdirectory(assimp EXCLUDE_FROM_ALL)
+set(OGREASSIMP_BUILD_TOOL OFF CACHE BOOL "" FORCE)
+add_subdirectory(ogre-assimp EXCLUDE_FROM_ALL)
+
 # Step 9A: MyGUI is source-controlled as an exact gitlink. Never search a
 # developer installation and never update the checkout from CMake.
 set(RUN3_MYGUI_REVISION "8629ea76896fba2d837cffde9fce9f32935a1d11")
@@ -324,6 +338,8 @@ target_link_libraries(run3_rendering PUBLIC OgreMain
                      PRIVATE run3::warnings OgreRTShaderSystem nlohmann_json::nlohmann_json)
 
 add_library(run3_gameplay STATIC
+            source/gameplay/ImportedAssetLoader.cpp
+            source/gameplay/ImportedMaterial.cpp
             source/gameplay/DynamicPhysicsScene.cpp
             source/gameplay/LegacyMaterialCatalog.cpp
             source/gameplay/PlayerController.cpp
@@ -334,7 +350,7 @@ target_compile_features(run3_gameplay PUBLIC cxx_std_17)
 target_include_directories(
     run3_gameplay PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>")
 target_link_libraries(run3_gameplay PUBLIC run3::physics run3::entities run3::rendering
-                      PRIVATE run3::warnings OgreMain OgreRTShaderSystem
+                      PRIVATE run3::warnings OgreMain OgreRTShaderSystem OgreAssimpLoader
                               nlohmann_json::nlohmann_json)
 
 # sol2 and the Lua C API are implementation details of this target. Game and
@@ -648,6 +664,10 @@ if(RUN3_BUILD_TESTS)
         PROPERTIES LABELS "step8e;presentation;entities")
 
     add_executable(run3_step9a_tests tests/step9a_ui_tests.cpp)
+    add_executable(run3_assimp_tests tests/imported_asset_tests.cpp)
+    target_compile_definitions(run3_assimp_tests PRIVATE RUN3_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(run3_assimp_tests PRIVATE run3::gameplay OgreAssimpLoader Catch2::Catch2WithMain)
+    catch_discover_tests(run3_assimp_tests TEST_PREFIX "run3_assimp." PROPERTIES LABELS "assimp")
     add_executable(run3_step9b_tests tests/step9b_lighting_tests.cpp
                                    tests/ogre_resource_lifecycle_tests.cpp)
     if(WIN32)

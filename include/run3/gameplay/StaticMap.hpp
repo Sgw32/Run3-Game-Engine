@@ -5,6 +5,7 @@
 #include <run3/gameplay/EntityRegistry.hpp>
 #include <run3/physics/Physics.hpp>
 #include <run3/rendering/Lighting.hpp>
+#include <OgreMesh.h>
 
 #include <filesystem>
 #include <functional>
@@ -105,6 +106,7 @@ public:
   void applyCompatibleMaterials(Ogre::Entity &entity,
                                 std::string_view overrideMaterial = {},
                                 std::optional<unsigned> overrideSubEntity = std::nullopt);
+  [[nodiscard]] Ogre::MeshPtr loadMesh(const std::string &source);
   [[nodiscard]] bool materialMatchesSource(
       std::string_view runtimeMaterial,
       std::string_view authoredMaterial) const noexcept;

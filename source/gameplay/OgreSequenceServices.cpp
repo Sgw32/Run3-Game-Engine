@@ -2293,6 +2293,13 @@ void OgreSequenceServices::submit(const GameCommand &command) {
           [this](const RunRuntimeScript &value) {
             impl_->scripts.executeFile(value.path);
           },
+          [this](const SetRuntimeNpcVisualOffset &value) {
+            auto &npc = impl_->require(value.handle);
+            if (npc.spec.kind != RuntimeEntityKind::Npc || npc.visualNode == nullptr)
+              throw std::invalid_argument("visual offset requires an NPC");
+            npc.visualNode->setPosition(toOgre(value.offset));
+            npc.spec.visualOffset = value.offset;
+          },
           [this](const ChangeRuntimeMap &value) {
             if (value.map.empty()) throw std::invalid_argument("empty map change target");
             impl_->log("map change requested: " + value.map);
@@ -2621,6 +2628,12 @@ bool OgreSequenceServices::runtimeFacialActive(EntityHandle handle) const {
 
 double OgreSequenceServices::runtimeFovDegrees() const {
   return static_cast<double>(impl_->camera->getFOVy().valueDegrees());
+}
+
+physics::Transform OgreSequenceServices::runtimeCameraTransform() const {
+  const auto orientation = impl_->camera->getDerivedOrientation();
+  return {fromOgre(impl_->camera->getDerivedPosition()),
+          {orientation.w, orientation.x, orientation.y, orientation.z}};
 }
 
 std::optional<EntityHandle>

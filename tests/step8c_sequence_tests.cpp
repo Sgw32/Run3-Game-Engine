@@ -35,6 +35,8 @@ struct FakeServices final : gameplay::IGameServices {
     return state ? std::optional<physics::Transform>{state->transform} : std::nullopt;
   }
   physics::Vec3 player{};
+  physics::Transform cameraPose;
+  physics::Transform runtimeCameraTransform() const override { return cameraPose; }
   std::vector<gameplay::GameCommand> commands;
   std::string failScript;
   bool standingOnTrain{};
@@ -1215,4 +1217,41 @@ TEST_CASE("Step 8C inventories selected TLW maps and constructs live slices",
     CHECK(services.activePresentations == 0);
     CHECK_FALSE(services.playerParented);
   }
+}
+
+TEST_CASE("shockCutScene uses authored camera relative motion and can repeat", "[sequence][shock]") {
+  FixtureRuntime fixture;
+  const auto shock = content::loadSequenceDefinition(
+      sourceRoot / "tests/fixtures/step8c/content/run3/core/shock.xml");
+  const auto found = std::find_if(shock.declarations.begin(), shock.declarations.end(),
+      [](const auto &item) { return item.tag == "cutscene"; });
+  REQUIRE(found != shock.declarations.end());
+  fixture.runtime->setShockCutscene(*found);
+  fixture.services.cameraPose = {{100, 200, 300}, {0.7071067811865476, 0.7071067811865476, 0, 0}};
+  fixture.runtime->start();
+  scripting::ScriptEngine scripts(
+      {fixture.paths.contentRoot(), fixture.paths.userRoot(), 10000},
+      [&fixture](const scripting::ScriptCall &call) {
+        return fixture.runtime->dispatchScriptCall(call);
+      });
+  for (int repeat = 0; repeat < 2; ++repeat) {
+    fixture.services.cameraPose.position.x += 100;
+    const auto origin = fixture.services.cameraPose;
+    scripts.executeText("shockCutScene();", "shock-compat.lua");
+    REQUIRE(fixture.runtime->presentation().activeCutscene == "shock");
+    REQUIRE(fixture.runtime->presentation().camera.has_value());
+    CHECK(fixture.runtime->presentation().camera->position == origin.position);
+    CHECK(fixture.runtime->presentation().playerFrozen);
+    for (int tick = 0; tick < 12; ++tick) fixture.runtime->fixedUpdate();
+    const auto pose = *fixture.runtime->presentation().camera;
+    CHECK(pose.position.x == Catch::Approx(origin.position.x));
+    CHECK(pose.position.y == Catch::Approx(origin.position.y));
+    CHECK(pose.position.z == Catch::Approx(origin.position.z - 80));
+    CHECK_FALSE(pose.rotation == origin.rotation);
+    for (int tick = 12; tick < 182; ++tick) fixture.runtime->fixedUpdate();
+    CHECK(fixture.runtime->presentation().activeCutscene.empty());
+    CHECK_FALSE(fixture.runtime->presentation().camera.has_value());
+    CHECK_FALSE(fixture.runtime->presentation().playerFrozen);
+  }
+  CHECK(fixture.services.count<gameplay::PlayRuntimeEffect>() == 2);
 }

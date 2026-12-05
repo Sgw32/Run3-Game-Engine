@@ -228,6 +228,23 @@ TEST_CASE("Step 9A typed MyGUI Lua facade is snapshotted and bounded",
   CHECK(facade.callbacks() == 0);
 }
 
+TEST_CASE("Console history recalls commands and restores the unfinished draft", "[ui][console]") {
+  run3::ui::ConsoleHistory history;
+  CHECK(history.previous("draft") == "draft");
+  history.submit("   ");
+  history.submit("chPhPos guide 0 1 0");
+  history.submit("chPhPos guide 0 1 0");
+  history.submit("fov 80");
+  CHECK(history.previous("chPhPos ") == "fov 80");
+  CHECK(history.previous("fov 80") == "chPhPos guide 0 1 0");
+  CHECK(history.previous("anything") == "chPhPos guide 0 1 0");
+  CHECK(history.next() == "fov 80");
+  CHECK(history.next() == "chPhPos ");
+  CHECK(history.next() == "chPhPos ");
+  history.submit("map tlwcao");
+  CHECK(history.previous("") == "map tlwcao");
+}
+
 TEST_CASE("Step 9A Lua UI callback instruction budget is enforced",
           "[step9a][ui][lua]") {
   const fs::path sourceRoot{RUN3_TEST_SOURCE_DIR};

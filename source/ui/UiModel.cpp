@@ -6,6 +6,26 @@
 #include <stdexcept>
 
 namespace run3::ui {
+
+void ConsoleHistory::submit(std::string command) {
+  if (command.find_first_not_of(" \t\r\n") == std::string::npos) return;
+  if (commands_.empty() || commands_.back() != command)
+    commands_.push_back(std::move(command));
+  if (commands_.size() > 100) commands_.erase(commands_.begin());
+  cursor_ = commands_.size();
+  draft_.clear();
+}
+
+std::string ConsoleHistory::previous(std::string draft) {
+  if (cursor_ == commands_.size()) draft_ = std::move(draft);
+  if (cursor_ > 0) --cursor_;
+  return commands_.empty() ? draft_ : commands_[cursor_];
+}
+
+std::string ConsoleHistory::next() {
+  if (cursor_ < commands_.size()) ++cursor_;
+  return cursor_ == commands_.size() ? draft_ : commands_[cursor_];
+}
 namespace {
 
 std::string lower(std::string_view value) {

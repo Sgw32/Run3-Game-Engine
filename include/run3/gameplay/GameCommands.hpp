@@ -94,6 +94,10 @@ struct SetRuntimeTransform {
   EntityHandle handle;
   physics::Transform transform;
 };
+struct SetRuntimeNpcVisualOffset {
+  EntityHandle handle;
+  physics::Vec3 offset;
+};
 struct SetRuntimeVisible {
   EntityHandle handle;
   bool visible{};
@@ -258,7 +262,8 @@ struct RuntimeLog { std::string message; };
 
 using GameCommand =
     std::variant<SpawnRuntimeEntity, DestroyRuntimeEntity, DestroyRuntimeEntities,
-                 SetRuntimeTransform, SetRuntimeVisible, SetRuntimeCollision,
+                 SetRuntimeTransform, SetRuntimeNpcVisualOffset,
+                 SetRuntimeVisible, SetRuntimeCollision,
                  SetRuntimeNamedVisible, SetRuntimeNamedMaterial,
                  SetRuntimeLightVisible,
                  PlayRuntimeSound,
@@ -309,6 +314,9 @@ public:
     return false;
   }
   [[nodiscard]] virtual double runtimeFovDegrees() const { return 75.0; }
+  [[nodiscard]] virtual physics::Transform runtimeCameraTransform() const {
+    return {playerPosition(), {}};
+  }
   // Cutscenes may use the real decoded music cursor as their presentation
   // clock. Services without audio retain the deterministic fixed-step clock.
   [[nodiscard]] virtual std::optional<double> runtimeMusicSeconds() const {

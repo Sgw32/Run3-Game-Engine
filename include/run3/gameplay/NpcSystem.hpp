@@ -61,6 +61,7 @@ public:
               physics::Vec3 hitPosition);
   bool use(EntityHandle handle);
   bool destroy(std::string_view name);
+  bool setVisualOffset(std::string_view name, physics::Vec3 offset);
   void unload();
   [[nodiscard]] std::optional<NpcSnapshot> state(std::string_view name) const;
   [[nodiscard]] const std::vector<NpcSnapshot> &states() const;

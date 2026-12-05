@@ -1,0 +1,23 @@
+<sequence>
+	<adents>
+		
+		<lua script="run3/lua/funcs/shock_cutscene.lua" />
+		
+<cutscene destroy="true" fromcam="true" length="3" x="29715" y="-1851.85" z="-1360.85" name="shock" unfreezea="true" >
+			<frame pos="0 0 0" p="true" second="0" or="true" orient="1 0 0 0" />
+			<frame pos="0 -80 0" p="true" second="0.2" or="true" orient="0.700591 0.704883 0.0782124 -0.0786916" />
+			<frame pos="0 -80 0" p="true" second="1" or="true" orient="0.710591 0.704883 0.0782124 -0.0786916" />
+			<frame pos="0 0 0" p="true" second="3" or="true" orient="1 0 0 0" />
+		</cutscene>
+		<timer name="shock_tim01" lua="run3/lua/funcs/destroy_cutscene.lua" period="4" />
+
+	</adents>
+	<events>
+
+<cutscene name="cutscene01" wait="-1" >
+
+</cutscene> 
+
+
+	</events>
+</sequence>

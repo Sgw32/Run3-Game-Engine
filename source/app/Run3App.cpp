@@ -1550,6 +1550,19 @@ void Run3App::loadMap(const std::string &mapName) {
     loadingScreen.update(0.90F);
     sequenceRuntime_ = std::make_unique<gameplay::SequenceRuntime>(
         staticMap_->definition(), staticMap_->registry(), *sequenceServices_);
+    auto shockFile = options_.paths.contentPath("run3/core/shock.xml");
+    if (!std::filesystem::exists(shockFile))
+      shockFile = options_.paths.contentPath("run3/game/shock.xml");
+    if (std::filesystem::exists(shockFile)) {
+      const auto shock = content::loadSequenceDefinition(shockFile);
+      for (const auto &declaration : shock.declarations) {
+        if (declaration.tag == "cutscene" && declaration.attribute("name") &&
+            *declaration.attribute("name") == "shock") {
+          sequenceRuntime_->setShockCutscene(declaration);
+          break;
+        }
+      }
+    }
     sequenceServices_->attach(*sequenceRuntime_);
     npcPhysicsQuery_ = std::make_unique<physics::WorldPhysicsQuery>(*physicsWorld_);
     npcSystem_ = std::make_unique<gameplay::NpcSystem>(
@@ -2080,6 +2093,24 @@ void Run3App::registerConsoleCommands() {
   };
   consoleCommands_["screenshot"] = [this](const std::vector<std::string> &) {
     captureScreenshot();
+  };
+  consoleCommands_["chphpos"] = [this](const auto &arguments) {
+    if (arguments.size() != 4)
+      throw std::invalid_argument("usage: chPhPos <npcname> <x> <y> <z>");
+    if (!npcSystem_) throw std::runtime_error("no NPC map is loaded");
+    const auto coordinate = [](const std::string &text) {
+      std::size_t consumed{};
+      const double value = std::stod(text, &consumed);
+      if (consumed != text.size() || !std::isfinite(value))
+        throw std::invalid_argument("offset coordinates must be finite numbers");
+      return value;
+    };
+    const physics::Vec3 offset{coordinate(arguments[1]), coordinate(arguments[2]),
+                               coordinate(arguments[3])};
+    if (!npcSystem_->setVisualOffset(arguments[0], offset))
+      throw std::invalid_argument("NPC not found: " + arguments[0]);
+    consoleLine(arguments[0] + ": <physPosit x=\"" + arguments[1] +
+                "\" y=\"" + arguments[2] + "\" z=\"" + arguments[3] + "\" />");
   };
   consoleCommands_["quit"] = [this](const std::vector<std::string> &) {
     requestQuit();

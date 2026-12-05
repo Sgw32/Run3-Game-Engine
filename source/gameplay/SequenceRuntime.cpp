@@ -384,6 +384,8 @@ public:
     bool scheduled{};
     bool active{};
     bool skipping{};
+    bool fromCamera{};
+    physics::Transform cameraOrigin;
     std::string music;
   };
 
@@ -585,6 +587,7 @@ public:
     Cutscene scene;
     scene.definition = &element;
     scene.name = attribute(element, "name", "undefined");
+    scene.fromCamera = boolean(element, "fromcam", false);
     scene.lengthTicks = std::max<std::uint64_t>(
         1, secondsToTicks(number(element, "length", 20.0)));
     scene.skipMultiplier = number(element, "skipAnimSpeed", 3.0);
@@ -620,6 +623,7 @@ public:
       } else {
         pose.rotation = transform(frame).rotation;
       }
+      pose.position = multiply(pose.position, number(frame, "mul2", 1.0));
       scene.frames.push_back({secondsToTicks(number(frame, "second", 1.0)),
                               pose, attribute(frame, "lookTarget", "")});
     }
@@ -651,6 +655,7 @@ public:
     scene->active = true;
     scene->scheduled = false;
     activeCutscene = scene;
+    if (scene->fromCamera) scene->cameraOrigin = services->runtimeCameraTransform();
     presentationState.activeCutscene = scene->name;
     presentationState.playerFrozen = scene->freeze;
     presentationState.hudVisible = hudEnabled && !scene->hideHud &&
@@ -705,6 +710,11 @@ public:
                                           before->transform.position), amount));
     pose.rotation = interpolate(before->transform.rotation,
                                 after->transform.rotation, amount);
+    if (scene.fromCamera) {
+      pose.position = add(scene.cameraOrigin.position,
+                          rotate(scene.cameraOrigin.rotation, pose.position));
+      pose.rotation = multiply(scene.cameraOrigin.rotation, pose.rotation);
+    }
     const std::string &lookTarget = after->lookTarget.empty()
                                         ? before->lookTarget
                                         : after->lookTarget;
@@ -1462,6 +1472,7 @@ public:
   std::vector<std::pair<content::SourceLocation, std::string>> exitScripts;
   std::vector<QueuedAction> queue;
   std::vector<Cutscene> cutscenes;
+  std::unique_ptr<AuthoredElement> shockDefinition;
   Cutscene *activeCutscene{};
   Record *activeComputer{};
   double computerEntryFov{75.0};
@@ -1536,6 +1547,15 @@ bool SequenceRuntime::handleInput(const InputEvent &event) {
 
 bool SequenceRuntime::startCutscene(std::string_view name) {
   return impl_->startCutscene(name);
+}
+
+void SequenceRuntime::setShockCutscene(content::AuthoredElement definition) {
+  if (impl_->isStarted) throw std::logic_error("configure shock before sequence startup");
+  if (impl_->findCutscene("shock") != nullptr) return;
+  if (definition.tag != "cutscene" || attribute(definition, "name") != "shock")
+    throw std::invalid_argument("expected the authored shock cutscene");
+  impl_->shockDefinition = std::make_unique<AuthoredElement>(std::move(definition));
+  impl_->addCutscene(*impl_->shockDefinition);
 }
 bool SequenceRuntime::skipCutscene() {
   if (impl_->activeCutscene == nullptr) return false;
@@ -1687,6 +1707,10 @@ SequenceRuntime::dispatchScriptCall(const scripting::ScriptCall &call) {
       impl_->services->submit(TeleportRuntimePlayer{position});
     } else if (call.name == "logMessage") {
       impl_->services->submit(RuntimeLog{call.arguments.empty() ? std::string{} : call.arguments.front()});
+    } else if (call.name == "shockCutScene") {
+      if (!impl_->startCutscene("shock"))
+        throw std::runtime_error("shockCutScene requires run3/core/shock.xml");
+      impl_->services->submit(PlayRuntimeEffect{"run3/sounds/pain01.wav", {}, 3.0F, false});
     } else if (call.name == "runScript") {
       impl_->services->submit(RunRuntimeScript{requireName()});
     } else if (call.name == "changeLevel") {

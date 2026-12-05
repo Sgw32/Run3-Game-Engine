@@ -94,6 +94,8 @@ private:
     const AppPaths &paths, std::string mapName, std::string quality = "low",
     MapDefinitionOptions options = {});
 
+[[nodiscard]] SequenceDefinition loadSequenceDefinition(const std::filesystem::path &path);
+
 [[nodiscard]] std::vector<const AuthoredElement *>
 sequenceDeclarations(const MapDefinition &definition);
 [[nodiscard]] std::vector<const AuthoredElement *>

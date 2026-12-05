@@ -713,3 +713,19 @@ TEST_CASE("Step 8E NPC gravity event and stable state round trip",
   CHECK_NOTHROW(fixture.npcs->restoreSerializedState(saved));
   CHECK_FALSE(fixture.npcs->state("guide")->gravityEnabled);
 }
+
+TEST_CASE("NPC physPosit adjustment changes mesh offset without teleporting the body", "[npc][offset]") {
+  RuntimeFixture fixture;
+  const auto body = fixture.npcs->state("guide")->transform;
+  fixture.services.commands.clear();
+  CHECK(fixture.npcs->setVisualOffset("guide", {1, -0.5, 3}));
+  CHECK_FALSE(fixture.npcs->setVisualOffset("missing", {}));
+  REQUIRE(fixture.services.commands.size() == 1);
+  const auto *command = std::get_if<gameplay::SetRuntimeNpcVisualOffset>(
+      &fixture.services.commands.front());
+  REQUIRE(command != nullptr);
+  CHECK(command->offset == physics::Vec3{1, -0.5, 3});
+  CHECK(command->handle == fixture.npcs->state("guide")->handle);
+  CHECK(fixture.npcs->state("guide")->transform == body);
+  CHECK(fixture.services.count<gameplay::SetRuntimeTransform>() == 0);
+}

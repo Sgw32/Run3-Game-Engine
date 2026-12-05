@@ -351,6 +351,16 @@ NpcSystem::~NpcSystem() {
   try { unload(); } catch (...) {}
 }
 
+bool NpcSystem::setVisualOffset(std::string_view name, physics::Vec3 offset) {
+  if (!std::isfinite(offset.x) || !std::isfinite(offset.y) || !std::isfinite(offset.z))
+    throw std::invalid_argument("NPC visual offset must be finite");
+  auto *npc = impl_->find(name);
+  if (npc == nullptr) return false;
+  impl_->services->submit(SetRuntimeNpcVisualOffset{npc->publicState.handle, offset});
+  npc->visualOffset = offset;
+  return true;
+}
+
 void NpcSystem::start() {
   if (impl_->unloaded) throw std::logic_error("NPC map already unloaded");
   if (impl_->started) return;

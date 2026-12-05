@@ -33,6 +33,21 @@ with contextual errors.
 
 ## Input and virtual computers
 
+The developer console retains the last 100 nonblank commands for the current
+application session. Up recalls older commands; Down advances to newer commands
+and restores the draft that was present before browsing history. Consecutive
+duplicate commands occupy one entry. Closing the console or changing maps does
+not discard this history.
+
+With Developer mode enabled, `chPhPos <npcname> <x> <y> <z>` sets the live NPC
+mesh's absolute local offset, matching the authored `<physPosit>` values.
+For example, `chPhPos alex_mezhin 0 -0.5 0` replaces the mesh offset immediately
+and prints a copyable XML element. The offset uses the mesh parent's authored
+scale, so it is not necessarily a world-centimetre displacement. This also
+overrides the displayed offset of an auto-positioned NPC. It leaves the physics
+body, gravity, collision size, and navigation position unchanged. These changes
+last for the current map instance; the command does not edit map XML.
+
 SDL/OgreBites input is translated into Run3 `InputEvent` once. The UI adapter
 translates that event to MyGUI only while the menu, console, or a computer owns
 focus. Gameplay mouse capture is disabled for those states and restored after

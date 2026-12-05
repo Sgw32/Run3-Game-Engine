@@ -394,6 +394,17 @@ public:
       handled = input.injectMouseRelease(x, y, mouseButton(event.mouseButton));
       break;
     case InputEventType::KeyPressed:
+      if (consoleVisible_ && (event.key == Key::Up || event.key == Key::Down)) {
+        if (const auto handle = findWidget(Context::Hud, "hud.console.input")) {
+          auto *edit = widget(*handle).castType<MyGUI::EditBox>();
+          const std::string text = event.key == Key::Up
+              ? consoleHistory_.previous(edit->getCaption().asUTF8())
+              : consoleHistory_.next();
+          edit->setCaption(text);
+          edit->setTextCursor(edit->getTextLength());
+        }
+        return true;
+      }
       handled = input.injectKeyPress(keyCode(event.key));
       break;
     case InputEventType::KeyReleased:
@@ -820,6 +831,7 @@ private:
       registry_.emit(found->second, UiEvent::Submit, sender->getCaption());
       if (registry_.require(found->second).name == "hud.console.input") {
         std::string command = sender->getCaption();
+        consoleHistory_.submit(command);
         sender->setCaption({});
         if (!command.empty() && consoleCommand_) consoleCommand_(std::move(command));
       }
@@ -1018,6 +1030,7 @@ private:
   std::optional<InputAction> pendingBinding_;
   std::string computerOwner_;
   std::string consoleText_;
+  ConsoleHistory consoleHistory_;
   UiCallback consoleCommand_;
   int mouseX_{};
   int mouseY_{};

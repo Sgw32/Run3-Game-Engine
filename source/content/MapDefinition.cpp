@@ -202,6 +202,12 @@ std::string errorMessage(const SourceLocation &source,
 
 } // namespace
 
+SequenceDefinition loadSequenceDefinition(const fs::path &path) {
+  const auto document = parseXmlFile(path, XmlSchema::sequence);
+  std::size_t order{};
+  return makeSequence(copyElement(document.root, path, order), SequenceOrigin::External);
+}
+
 const std::string *AuthoredElement::attribute(const std::string_view name) const {
   const auto found = std::find_if(
       attributes.begin(), attributes.end(), [name](const auto &entry) {

@@ -7,6 +7,17 @@
 
 namespace run3::ui {
 
+class ConsoleHistory final {
+public:
+  void submit(std::string command);
+  [[nodiscard]] std::string previous(std::string draft);
+  [[nodiscard]] std::string next();
+private:
+  std::vector<std::string> commands_;
+  std::size_t cursor_{};
+  std::string draft_;
+};
+
 struct WidgetRecord {
   WidgetHandle handle;
   WidgetHandle parent;

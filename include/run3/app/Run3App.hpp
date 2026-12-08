@@ -156,6 +156,8 @@ private:
   bool physicsDebug_{};
   bool gameplayMouseCapture_{};
   bool legacyNoclip_{};
+  bool godMode_{};
+  double lastPlayerHealth_{100.0};
   bool consoleToggleTextPending_{};
   physics::Vec3 detachedCameraPosition_{};
   std::uint64_t renderedFrames_{};

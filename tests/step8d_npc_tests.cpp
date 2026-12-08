@@ -44,6 +44,8 @@ struct Services final : gameplay::IGameServices {
   std::optional<physics::Transform> settledNpc;
   std::optional<physics::Vec3> npcHalfExtents;
   bool facialActive{};
+  bool attackable{true};
+  bool playerAttackable() const override { return attackable; }
   std::size_t settleCalls{};
   std::vector<gameplay::GameCommand> commands;
   void submit(const gameplay::GameCommand &command) override {
@@ -729,3 +731,5 @@ TEST_CASE("NPC physPosit adjustment changes mesh offset without teleporting the 
   CHECK(fixture.npcs->state("guide")->transform == body);
   CHECK(fixture.services.count<gameplay::SetRuntimeTransform>() == 0);
 }
+
+#include "npc_attack_cases.inc"

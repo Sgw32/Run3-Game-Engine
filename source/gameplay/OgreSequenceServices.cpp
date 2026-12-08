@@ -2306,7 +2306,9 @@ void OgreSequenceServices::submit(const GameCommand &command) {
             if (impl_->mapChangeRequest) impl_->mapChangeRequest(value.map);
           },
           [this](const DamageRuntimePlayer &value) {
-            impl_->log("player damage requested: " + std::to_string(value.amount));
+            const double lost = impl_->player->damage(value.amount);
+            if (lost > 0.0)
+              impl_->log("player damage: " + std::to_string(lost));
           },
           [this](const TeleportRuntimePlayer &value) {
             impl_->player->teleport(value.position);
@@ -2422,8 +2424,15 @@ void OgreSequenceServices::submit(const GameCommand &command) {
           },
           [this](const PlayRuntimeAnimation &value) {
             Impl::Presentation &entry = impl_->require(value.owner);
+            std::string animation = value.animation;
+            if (entry.entity && entry.spec.kind == RuntimeEntityKind::Npc &&
+                animation == "Attack" && !entry.entity->hasAnimationState(animation)) {
+              for (const char *candidate : {"Attack1", "Attack2", "attack", "Shoot", "shoot", "Fire"}) {
+                if (entry.entity->hasAnimationState(candidate)) { animation = candidate; break; }
+              }
+            }
             if (entry.entity == nullptr ||
-                !entry.entity->hasAnimationState(value.animation)) {
+                !entry.entity->hasAnimationState(animation)) {
               if (entry.spec.kind == RuntimeEntityKind::Npc) {
                 impl_->log("NPC '" + entry.spec.name + "' has no animation '" +
                            value.animation + "'");
@@ -2433,7 +2442,7 @@ void OgreSequenceServices::submit(const GameCommand &command) {
                                        "' on '" + entry.spec.name + "'");
             }
             Ogre::AnimationState *state =
-                entry.entity->getAnimationState(value.animation);
+                entry.entity->getAnimationState(animation);
             if (entry.spec.kind == RuntimeEntityKind::Npc &&
                 entry.entity->getAllAnimationStates() != nullptr) {
               auto iterator = entry.entity->getAllAnimationStates()->getAnimationStateIterator();
@@ -2628,6 +2637,10 @@ bool OgreSequenceServices::runtimeFacialActive(EntityHandle handle) const {
 
 double OgreSequenceServices::runtimeFovDegrees() const {
   return static_cast<double>(impl_->camera->getFOVy().valueDegrees());
+}
+
+bool OgreSequenceServices::playerAttackable() const {
+  return impl_->player->attackable();
 }
 
 physics::Transform OgreSequenceServices::runtimeCameraTransform() const {

@@ -314,6 +314,7 @@ public:
     return false;
   }
   [[nodiscard]] virtual double runtimeFovDegrees() const { return 75.0; }
+  [[nodiscard]] virtual bool playerAttackable() const { return true; }
   [[nodiscard]] virtual physics::Transform runtimeCameraTransform() const {
     return {playerPosition(), {}};
   }

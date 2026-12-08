@@ -24,6 +24,10 @@ struct PlayerConfig {
   double groundProbe{8.0};
   double interactionDistance{250.0};
   double weaponDistance{100000.0};
+  double maxHealth{100.0};
+  // Game units are centimetres: safe through ~2.9 m, lethal near 10 m.
+  double safeLandingSpeed{750.0};
+  double lethalLandingSpeed{1400.0};
 };
 
 struct PlayerCommand {
@@ -43,6 +47,9 @@ struct PlayerState {
   bool noclip{};
   bool onLadder{};
   bool parented{};
+  double health{100.0};
+  double maxHealth{100.0};
+  bool godMode{};
 };
 
 enum class ObjectPickResult { Ignored, Picked, Released };
@@ -65,6 +72,14 @@ public:
   void applyOriginShift(physics::Vec3 offset) noexcept;
   void applyParentMotion(physics::Vec3 translationPerStep) noexcept;
   void setParented(bool enabled) noexcept;
+  // Returns the actual health lost, after god mode and health clamping.
+  double damage(double amount);
+  void setHealth(double health);
+  void setGodMode(bool enabled) noexcept;
+  [[nodiscard]] bool alive() const noexcept { return health_ > 0.0; }
+  [[nodiscard]] bool attackable() const noexcept {
+    return alive() && !frozen_ && !noclip_;
+  }
 
   [[nodiscard]] PlayerState state() const;
   [[nodiscard]] physics::Vec3 collisionHalfExtents() const noexcept;
@@ -99,6 +114,9 @@ private:
   physics::Vec3 parentMotion_;
   physics::Vec3 parentedPosition_;
   double yaw_{};
+  double health_{100.0};
+  double fallingSpeed_{};
+  bool godMode_{};
   bool grounded_{};
   bool crouched_{};
   bool noclip_{};

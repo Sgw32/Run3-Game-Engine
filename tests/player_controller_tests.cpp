@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstddef>
 #include <filesystem>
+#include <limits>
 #include <vector>
 
 namespace {
@@ -432,3 +433,5 @@ TEST_CASE("fixed-step command replay is repeatable") {
   REQUIRE(first.position.z == Catch::Approx(second.position.z).margin(1e-6));
   REQUIRE(first.crouched == second.crouched);
 }
+
+#include "player_health_cases.inc"

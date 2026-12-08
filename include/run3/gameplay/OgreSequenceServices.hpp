@@ -108,6 +108,7 @@ public:
   runtimeNpcHalfExtents(EntityHandle handle) const override;
   [[nodiscard]] bool runtimeFacialActive(EntityHandle handle) const override;
   [[nodiscard]] double runtimeFovDegrees() const override;
+  [[nodiscard]] bool playerAttackable() const override;
   [[nodiscard]] physics::Transform runtimeCameraTransform() const override;
   [[nodiscard]] std::optional<double> runtimeMusicSeconds() const override;
   [[nodiscard]] std::optional<double> runtimeMusicDurationSeconds() const override;

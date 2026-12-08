@@ -15,6 +15,8 @@
 #include <OgreRenderTarget.h>
 #include <OgreRenderTexture.h>
 #include <OgreSceneManager.h>
+#include <OgreRenderQueue.h>
+#include <OgreRenderQueueListener.h>
 #include <OgreTexture.h>
 #include <OgreTextureManager.h>
 #include <OgreViewport.h>
@@ -275,6 +277,31 @@ private:
   bool previous_{};
 };
 
+// MyGUI's Ogre backend draws at renderQueueStarted(OVERLAY), before Ogre
+// draws credits, inventory/buttonGUI, and other overlay elements. Keep its
+// viewport checks and rendering code, but invoke it after those elements.
+class ForegroundUiPass final : public Ogre::RenderQueueListener {
+public:
+  ForegroundUiPass(Ogre::SceneManager &scene, Ogre::RenderQueueListener &backend)
+      : scene_(scene), backend_(backend) {
+    scene_.removeRenderQueueListener(&backend_);
+    scene_.addRenderQueueListener(this);
+  }
+  ~ForegroundUiPass() override {
+    scene_.removeRenderQueueListener(this);
+    scene_.addRenderQueueListener(&backend_);
+  }
+  void renderQueueEnded(Ogre::uint8 group, const Ogre::String &invocation,
+                        bool &) override {
+    if (group != Ogre::RENDER_QUEUE_OVERLAY) return;
+    bool skip = false;
+    backend_.renderQueueStarted(group, invocation, skip);
+  }
+private:
+  Ogre::SceneManager &scene_;
+  Ogre::RenderQueueListener &backend_;
+};
+
 } // namespace
 
 class MyGuiUiSystem final : public IUiSystem {
@@ -300,6 +327,8 @@ public:
     gui_ = std::make_unique<MyGUI::Gui>();
     gui_->setDpiScale(dpiScale_);
     gui_->initialise("MyGUI_Core.xml");
+    foregroundPass_ = std::make_unique<ForegroundUiPass>(
+        sceneManager, *platform_->getRenderManagerPtr());
     MyGUI::PointerManager::getInstance().setVisible(false);
     resize(window.getWidth(), window.getHeight(), dpiScale_);
     buildMainMenu();
@@ -322,6 +351,7 @@ public:
   }
 
   ~MyGuiUiSystem() override {
+    foregroundPass_.reset();
     buttonGui_.reset();
     clearScriptCallbacks();
     entries_.clear();
@@ -364,14 +394,15 @@ public:
     // Direct computers use buttonGUI exclusively. RTT computers normally use
     // typed MyGUI, but original scripts may create a full-screen buttonGUI
     // compatibility layer after activation; that layer then owns input.
-    if (inventoryVisible_ ||
+    if (!menuVisible_ && (inventoryVisible_ ||
         (computerActive() &&
-         (!computerRenderToTexture_ || buttonGui_->hasContent()))) {
+         (!computerRenderToTexture_ || buttonGui_->hasContent())))) {
       static_cast<void>(buttonGui_->handleInput(event));
       return true;
     }
 
-    const Context context = computerActive() ? Context::Computer
+    const Context context = menuVisible_ ? Context::Main
+                            : computerActive() ? Context::Computer
                             : consoleVisible_ ? Context::Hud : Context::Main;
     const auto roots = rootWidgets();
     VisibilityGuard guard(roots, context, reverse_);
@@ -564,7 +595,8 @@ public:
     } else {
       created = MyGUI::Gui::getInstance().createWidgetT(
           className(spec.type), skin(spec.type), coordinate,
-          MyGUI::Align::Default, "Main", spec.name);
+          MyGUI::Align::Default,
+          spec.context == Context::Main ? "Info" : "Main", spec.name);
     }
     setCaption(*created, spec.type, spec.text);
     applyRun3Theme(*created, spec);
@@ -1018,6 +1050,7 @@ private:
   UiRegistry registry_;
   std::unique_ptr<MyGUI::OgrePlatform> platform_;
   std::unique_ptr<MyGUI::Gui> gui_;
+  std::unique_ptr<ForegroundUiPass> foregroundPass_;
   std::unique_ptr<IButtonGuiSystem> buttonGui_;
   Ogre::TexturePtr computerTexture_;
   Ogre::RenderTexture *computerOgreTarget_{};

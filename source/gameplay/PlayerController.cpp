@@ -77,12 +77,24 @@ PlayerController::PlayerController(physics::PhysicsWorld &world,
   if (!world.valid() || config_.radius <= 0.0 ||
       config_.standingHeight <= config_.radius * 2.0 ||
       config_.crouchingHeight <= config_.radius * 2.0 ||
-      config_.standingHeight <= config_.crouchingHeight) {
+      config_.standingHeight <= config_.crouchingHeight ||
+      !std::isfinite(config_.maxHealth) || config_.maxHealth <= 0.0 ||
+      !std::isfinite(config_.safeLandingSpeed) || config_.safeLandingSpeed < 0.0 ||
+      !std::isfinite(config_.lethalLandingSpeed) ||
+      config_.lethalLandingSpeed <= config_.safeLandingSpeed) {
     throw std::invalid_argument("invalid player controller configuration");
   }
 }
 
 void PlayerController::spawn(physics::Vec3 centrePosition) {
+  health_ = config_.maxHealth;
+  fallingSpeed_ = 0.0;
+  releasePickedBody();
+  command_ = {};
+  jumpWasDown_ = false;
+  frozen_ = false;
+  noclip_ = false;
+  onLadder_ = false;
   noclipPosition_ = centrePosition;
   parentedPosition_ = centrePosition;
   parentMotion_ = {};
@@ -209,7 +221,7 @@ void PlayerController::fixedUpdate(double seconds) {
   if (seconds <= 0.0) {
     return;
   }
-  if (frozen_) return;
+  if (frozen_ || !alive()) return;
   if (noclip_) {
     // Noclip is an explicit developer override.  Keep the scripted binding
     // alive, but do not let train deltas prevent free inspection.
@@ -292,6 +304,11 @@ void PlayerController::fixedUpdate(double seconds) {
 
 physics::StepResult PlayerController::simulateFixedStep() {
   fixedUpdate(physics::PhysicsWorld::fixedStepSeconds);
+  const bool trackFall = alive() && !frozen_ && !noclip_ && !onLadder_ && !parented_;
+  if (trackFall && (!grounded_ || fallingSpeed_ > 0.0))
+    fallingSpeed_ = std::max(fallingSpeed_, -world_->linearVelocity(body_).y);
+  else
+    fallingSpeed_ = 0.0;
   const physics::StepResult result =
       world_->advance(physics::PhysicsWorld::fixedStepSeconds);
   // Bullet still integrates gravity for a dynamic capsule.  Re-assert the
@@ -303,8 +320,45 @@ physics::StepResult PlayerController::simulateFixedStep() {
     world_->setTransform(body_, transform);
     world_->setLinearVelocity(body_, {});
   }
+  updateGrounded();
+  if (trackFall && grounded_) {
+    if (fallingSpeed_ > config_.safeLandingSpeed) {
+      const double safe2 = config_.safeLandingSpeed * config_.safeLandingSpeed;
+      const double lethal2 = config_.lethalLandingSpeed * config_.lethalLandingSpeed;
+      damage(config_.maxHealth * std::clamp(
+          (fallingSpeed_ * fallingSpeed_ - safe2) / (lethal2 - safe2), 0.0, 1.0));
+    }
+    fallingSpeed_ = 0.0;
+  }
   return result;
 }
+
+double PlayerController::damage(double amount) {
+  if (!std::isfinite(amount) || amount < 0.0)
+    throw std::invalid_argument("player damage must be finite and nonnegative");
+  if (godMode_ || !alive()) return 0.0;
+  const double lost = std::min(amount, health_);
+  health_ -= lost;
+  if (!alive()) {
+    command_ = {};
+    if (body_.valid()) world_->setLinearVelocity(body_, {});
+    releasePickedBody();
+  }
+  return lost;
+}
+
+void PlayerController::setHealth(double health) {
+  if (!std::isfinite(health) || health < 0.0 || health > config_.maxHealth)
+    throw std::invalid_argument("health must be between zero and maximum health");
+  health_ = health;
+  if (!alive()) {
+    command_ = {};
+    if (body_.valid()) world_->setLinearVelocity(body_, {});
+    releasePickedBody();
+  }
+}
+
+void PlayerController::setGodMode(bool enabled) noexcept { godMode_ = enabled; }
 
 void PlayerController::setNoclip(bool enabled) {
   if (!body_.valid() || noclip_ == enabled) {
@@ -328,15 +382,20 @@ void PlayerController::setNoclip(bool enabled) {
     if (frozen_) world_->setFrozen(body_, true);
   }
   noclip_ = enabled;
+  fallingSpeed_ = 0.0;
   grounded_ = false;
 }
 
 void PlayerController::toggleNoclip() { setNoclip(!noclip_); }
-void PlayerController::setOnLadder(bool enabled) noexcept { onLadder_ = enabled; }
+void PlayerController::setOnLadder(bool enabled) noexcept {
+  onLadder_ = enabled;
+  if (enabled) fallingSpeed_ = 0.0;
+}
 
 void PlayerController::setFrozen(const bool enabled) {
   if (!body_.valid() || frozen_ == enabled) return;
   frozen_ = enabled;
+  if (enabled) fallingSpeed_ = 0.0;
   // A noclip capsule is removed from Bullet. Remember the requested state and
   // apply it when collision is restored instead of mutating a disabled body.
   if (!noclip_) world_->setFrozen(body_, enabled);
@@ -347,6 +406,7 @@ void PlayerController::setFrozen(const bool enabled) {
 }
 
 void PlayerController::teleport(physics::Vec3 position) {
+  fallingSpeed_ = 0.0;
   if (!body_.valid()) {
     spawn(position);
     return;
@@ -375,6 +435,7 @@ void PlayerController::applyParentMotion(physics::Vec3 motion) noexcept {
 void PlayerController::setParented(bool enabled) noexcept {
   if (parented_ == enabled) return;
   parented_ = enabled;
+  fallingSpeed_ = 0.0;
   parentMotion_ = {};
   if (!body_.valid()) return;
   parentedPosition_ = world_->transform(body_).position;
@@ -389,7 +450,7 @@ PlayerState PlayerController::state() const {
   }
   return {noclip_ ? noclipPosition_ : world_->transform(body_).position,
           noclip_ ? physics::Vec3{} : world_->linearVelocity(body_), grounded_,
-          crouched_, noclip_, onLadder_, parented_};
+          crouched_, noclip_, onLadder_, parented_, health_, config_.maxHealth, godMode_};
 }
 
 physics::Vec3 PlayerController::collisionHalfExtents() const noexcept {

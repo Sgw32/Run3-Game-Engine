@@ -138,6 +138,10 @@ struct NpcSystem::Impl {
     double visualRotationDegrees{};
     double speed{1.0}, stopDistance{1.0}, renderDistance{10000.0};
     double farFind{1000.0}, attackDistance{130.0}, headshotDistance{20.0};
+    double attackDamage{10.0}, attackInterval{1.0};
+    double perceptionSeconds{}, attackSeconds{};
+    std::string attackAnimation{"Attack"};
+    bool aiEnabled{true};
     double movementMultiplier{1.0}, yShift{};
     double rotateSpeed{50.0};
     bool stopAtDistance{}, animated{true}, ragdoll{}, spawned{};
@@ -150,7 +154,6 @@ struct NpcSystem::Impl {
     bool castShadows{true};
     std::uint64_t behaviorSeed{};
     double animationTimeMultiplier{1.0};
-    std::uint64_t perceptionTick{}, attackTick{};
     std::vector<air3::PathNode> path;
     std::size_t waypoint{1};
     double pathRetrySeconds{};
@@ -189,6 +192,11 @@ struct NpcSystem::Impl {
       npc.stopDistance = number(*element, "stopDist", 1.0);
       npc.renderDistance = number(*element, "renderDist", 10000.0);
       npc.attackDistance = number(*element, "attackAnimDist", 130.0);
+      npc.attackDamage = number(*element, "attackDamage", 10.0);
+      npc.attackInterval = number(*element, "attackInterval", 1.0);
+      npc.attackAnimation = attribute(*element, "attackAnimation", "Attack");
+      if (npc.attackDamage < 0 || npc.attackInterval <= 0 || npc.attackDistance < 0)
+        throw std::runtime_error(origin(*element) + ": invalid attack settings");
       npc.headshotDistance = number(*element, "headshotDist", 20.0);
       if (const auto *far = element->firstChild("farFind"))
         npc.farFind = number(*far, "dist", 1000.0);
@@ -427,8 +435,9 @@ void NpcSystem::fixedUpdate(double seconds) {
     impl_->updateAccumulator += seconds;
     if (impl_->updateAccumulator + 1.0e-9 < impl_->updateInterval) return;
     updateSeconds = impl_->updateInterval;
-    impl_->updateAccumulator =
-        std::fmod(impl_->updateAccumulator, impl_->updateInterval);
+    // The epsilon comparison above can accept a value just below the
+    // interval. fmod would retain nearly a whole interval and update twice.
+    impl_->updateAccumulator = std::max(0.0, impl_->updateAccumulator - updateSeconds);
   }
   impl_->services->submit(TickRuntimeNpcPhysics{updateSeconds});
   for (auto &npc : impl_->records) {
@@ -461,22 +470,41 @@ void NpcSystem::fixedUpdate(double seconds) {
       npc.nearFired = true;
       impl_->services->submit(RunRuntimeScript{npc.nearScript});
     }
-    if (npc.publicState.npcClass == NpcClass::Enemy && !npc.suspended &&
+    bool attacking = false;
+    if (npc.publicState.npcClass == NpcClass::Enemy && npc.aiEnabled &&
+        !npc.suspended && npc.parent.empty() &&
         npc.publicState.state != NpcState::Dead &&
-        ++npc.perceptionTick % 30 == 0) {
+        !impl_->services->runtimeFacialActive(npc.publicState.handle) &&
+        impl_->services->playerAttackable()) {
+      npc.perceptionSeconds += updateSeconds;
+      npc.attackSeconds = std::min(npc.attackInterval, npc.attackSeconds + updateSeconds);
       const auto player = impl_->services->playerPosition();
       const double gap = separation(npc.publicState.transform.position, player);
-      if (gap <= npc.farFind &&
-          (npc.publicState.state == NpcState::Idle ||
-           npc.publicState.state == NpcState::Reached)) {
+      const bool visible = gap <= std::max(npc.farFind, npc.attackDistance) &&
+          !impl_->navigation.lineBlocked(npc.publicState.transform.position, player, false, 0.0);
+      if (visible && gap <= npc.attackDistance) {
+        attacking = true;
+        npc.path.clear();
+        npc.publicState.state = NpcState::Idle;
+        impl_->setAnimation(npc, npc.attackAnimation);
+        const double dx = player.x - npc.publicState.transform.position.x;
+        const double dz = player.z - npc.publicState.transform.position.z;
+        if (std::hypot(dx, dz) > 1e-6) {
+          const double yaw = std::atan2(-dx, -dz);
+          npc.publicState.transform.rotation = {std::cos(yaw / 2), 0, std::sin(yaw / 2), 0};
+          impl_->services->submit(SetRuntimeTransform{npc.publicState.handle, npc.publicState.transform});
+        }
+        if (npc.attackSeconds + 1e-9 >= npc.attackInterval) {
+          npc.attackSeconds = 0.0;
+          impl_->services->submit(DamageRuntimePlayer{npc.attackDamage});
+        }
+      } else if (visible && gap <= npc.farFind && npc.perceptionSeconds + 1e-9 >= 0.5) {
         npc.avoidPlayer = false;
         impl_->setGoal(npc, player);
       }
-      if (gap <= npc.attackDistance && npc.perceptionTick - npc.attackTick >= 60) {
-        npc.attackTick = npc.perceptionTick;
-        impl_->services->submit(DamageRuntimePlayer{10.0});
-      }
+      if (npc.perceptionSeconds >= 0.5) npc.perceptionSeconds = std::fmod(npc.perceptionSeconds, 0.5);
     }
+    if (attacking) continue;
     if (!npc.parent.empty()) {
       const auto parent = impl_->services->runtimeTransform(npc.parent);
       if (parent) {
@@ -515,8 +543,10 @@ void NpcSystem::fixedUpdate(double seconds) {
       const double gap = std::sqrt(targetX * targetX + targetZ * targetZ);
       const double move = npc.speed * npc.movementMultiplier * updateSeconds;
       npc.moveOrigin = position;
-      const double arrival = npc.waypoint + 1 == npc.path.size() &&
-                             npc.stopAtDistance ? npc.stopDistance : 0.0;
+      double arrival = npc.waypoint + 1 == npc.path.size() &&
+                       npc.stopAtDistance ? npc.stopDistance : 0.0;
+      if (npc.publicState.npcClass == NpcClass::Enemy && npc.aiEnabled && !npc.avoidPlayer)
+        arrival = std::min(arrival, npc.attackDistance * 0.8);
       // The original neutral NPC turns on the spot before translating. In
       // particular, the stations03 arrival script points the inspector back
       // toward the train while a four-second timer completes his turn.
@@ -629,6 +659,14 @@ void NpcSystem::dispatch(const NpcRuntimeCommand &command) {
     case NpcEvent::TransitAnimation:
       impl_->setAnimation(npc, command.argument); break;
     case NpcEvent::Alert: npc.movementMultiplier = 2.0; break;
+    case NpcEvent::SetAi:
+      npc.aiEnabled = command.argument != "0" && command.argument != "false";
+      if (!npc.aiEnabled) {
+        npc.path.clear();
+        npc.publicState.state = NpcState::Idle;
+        impl_->setAnimation(npc, "Idle1");
+      }
+      break;
     case NpcEvent::Fear:
     case NpcEvent::Crazy: npc.movementMultiplier = 0.3; break;
     case NpcEvent::SetMoveActivity: {

@@ -25,6 +25,15 @@ crosshair and `gameText`/subtitle presentation remain Ogre Overlays for legacy
 layout compatibility and do not keep MyGUI rendering active during ordinary
 first-person play.
 
+MyGUI renders after Ogre's overlay queue, so credits, inventory/buttonGUI,
+game text, and other legacy overlays cannot paint over the game menu. The
+Run3 adapter defers the backend's normal overlay callback until queue end;
+it retains MyGUI's viewport filtering and draws only once. The menu also
+uses the higher MyGUI `Info` layer, above HUD/computer widgets and below
+the pointer. While visible, it takes input priority over computer/inventory
+compatibility UI. Computer render-texture passes keep their existing
+viewport and overlay visibility handling.
+
 Widget handles encode context, monotonically assigned id, and context
 generation. Re-entering a computer invalidates every old widget and callback.
 Duplicate names, cross-context parents, stale handles, unapproved layout keys,

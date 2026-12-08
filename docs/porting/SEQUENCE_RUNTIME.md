@@ -117,6 +117,22 @@ X3205 shader precision warnings remain presentation work for Step 9B.
 
 ## Verification
 
+`shockCutScene()` runs the original three-second shock animation from
+`run3/core/shock.xml` (with the historical `run3/game/shock.xml` path as a
+fallback). The selected content overlay is respected. The effect is loaded
+as a reusable cutscene before sequence startup, without running its legacy
+timer-based destruction script. Calling it starts the camera jolt and the
+original non-spatial `pain01.wav` effect. The normal cutscene lifecycle freezes
+the player and restores gameplay/HUD when it ends.
+
+Camera-relative (`fromcam="true"`) cutscenes now capture the current camera
+position and orientation each time they start. Their local frame translations,
+`mul2` factors, and rotations are composed with that origin, matching the
+original frame authoring. Repeated shocks therefore start at the current view
+instead of reusing a previous position or jumping to the XML's placeholder
+coordinates. A regression test invokes the actual Lua binding twice and checks
+the authored drop, orientation, player freeze, completion, and sound commands.
+
 Windows MSVC Debug and Release pass all 48 focused physics/player/Step 8C/8E
 tests and all 124 repository CTest cases. Installed Debug D3D11 runs of
 `tlwstations01`, `tlwstations02`, and `tlwstations03` start and unload cleanly.

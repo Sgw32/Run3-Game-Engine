@@ -868,8 +868,8 @@ int Run3App::run() {
         // particular, a player riding a train must continue to follow it while
         // Escape is open. Only an authored sequence freeze changes the Bullet
         // body into a frozen collider.
-        const bool physicallyFrozen = sequenceRuntime_ &&
-            sequenceRuntime_->presentation().playerFrozen;
+        const bool physicallyFrozen = !player_->alive() || (sequenceRuntime_ &&
+            sequenceRuntime_->presentation().playerFrozen);
         const bool controlsBlocked = uiBlocked || physicallyFrozen;
         player_->setFrozen(physicallyFrozen);
         command.forward = controlsBlocked ? 0.0
@@ -952,6 +952,19 @@ int Run3App::run() {
             detachedCameraPosition_.z += position.z - playerBeforeStep.position.z;
           }
           ++simulatedSteps_;
+        }
+        const auto vitals = player_->state();
+        if (vitals.health != lastPlayerHealth_) {
+          consoleLine("Health: " + std::to_string(vitals.health) + " / " +
+                      std::to_string(vitals.maxHealth));
+          if (vitals.health <= 0.0 && lastPlayerHealth_ > 0.0) {
+            if (ui_) ui_->closeInventory();
+            if (sequenceRuntime_) static_cast<void>(sequenceRuntime_->exitComputer());
+            if (sequenceServices_) sequenceServices_->submit(gameplay::SetRuntimeSubtitle{
+                "You died. Press R to restart.", 3600.0});
+            consoleLine("You died. Press R to restart, or use respawn in the console.");
+          }
+          lastPlayerHealth_ = vitals.health;
         }
         if (staticMap_) {
           staticMap_->syncDynamicTransforms();
@@ -1444,6 +1457,8 @@ void Run3App::loadMap(const std::string &mapName) {
     player_ = std::make_unique<gameplay::PlayerController>(*physicsWorld_,
                                                            options_.player);
     player_->spawn(staticMap_->spawnPosition());
+    player_->setGodMode(godMode_);
+    lastPlayerHealth_ = player_->state().health;
     player_->setNoclip(options_.startNoclip);
     loadingScreen.update(0.74F);
     if (const content::ConfigEntry *seedEntry =
@@ -1851,7 +1866,7 @@ void Run3App::handleInput(const std::vector<InputEvent> &events) {
     }
     if (event.type == InputEventType::KeyPressed && !event.repeated &&
         event.key == options_.inputBindings.key(InputAction::Inventory) &&
-        ui_ && !ui_->computerActive() &&
+        ui_ && player_ && player_->alive() && !ui_->computerActive() &&
         !ui_->menuVisible()) {
       if (ui_->inventoryVisible()) {
         ui_->closeInventory();
@@ -1871,13 +1886,14 @@ void Run3App::handleInput(const std::vector<InputEvent> &events) {
     }
     const bool escape = event.type == InputEventType::KeyPressed &&
                         !event.repeated && event.key == Key::Escape;
-    if (ui_ && ui_->computerActive() && !escape) {
+    if (ui_ && ui_->computerActive() && !ui_->menuVisible() && !escape) {
       static_cast<void>(ui_->handleInput(event));
       if (sequenceRuntime_) static_cast<void>(sequenceRuntime_->handleInput(event));
       refreshMouseCapture();
       continue;
     }
-    if (sequenceRuntime_ && sequenceRuntime_->handleInput(event)) {
+    if (sequenceRuntime_ && !(ui_ && ui_->menuVisible()) &&
+        sequenceRuntime_->handleInput(event)) {
       refreshMouseCapture();
       continue;
     }
@@ -1895,6 +1911,10 @@ void Run3App::handleInput(const std::vector<InputEvent> &events) {
     }
     if (ui_ && ui_->handleInput(event)) {
       refreshMouseCapture();
+      continue;
+    }
+    if (player_ && !player_->alive()) {
+      if (keyPress && event.key == Key::R) requestMapChange(options_.mapName);
       continue;
     }
     if (player_ && event.type == InputEventType::MouseMoved &&
@@ -2071,6 +2091,32 @@ void Run3App::registerConsoleCommands() {
   consoleCommands_["noclip"] = [this, requestedState](const auto &arguments) {
     setLegacyNoclip(requestedState(arguments, legacyNoclip_));
   };
+  consoleCommands_["health"] = [this](const auto &arguments) {
+    if (!player_) throw std::runtime_error("no player is loaded");
+    if (arguments.size() > 1) throw std::invalid_argument("usage: health [0..100]");
+    if (!arguments.empty()) {
+      std::size_t used{};
+      const double value = std::stod(arguments[0], &used);
+      if (used != arguments[0].size()) throw std::invalid_argument("invalid health value");
+      player_->setHealth(value);
+      if (value > 0 && lastPlayerHealth_ <= 0 && sequenceServices_)
+        sequenceServices_->submit(gameplay::SetRuntimeSubtitle{"", 0.0});
+    }
+    const auto state = player_->state();
+    consoleLine("Health: " + std::to_string(state.health) + " / " +
+                std::to_string(state.maxHealth) + (state.godMode ? " (god mode)" : ""));
+  };
+  consoleCommands_["god"] = [this, requestedState](const auto &arguments) {
+    godMode_ = requestedState(arguments, godMode_);
+    if (player_) player_->setGodMode(godMode_);
+    consoleLine(std::string("god: ") + (godMode_ ? "on" : "off"));
+  };
+  consoleCommands_["respawn"] = [this](const auto &arguments) {
+    if (!arguments.empty()) throw std::invalid_argument("usage: respawn");
+    if (!player_ || options_.mapName.empty()) throw std::runtime_error("no player map is loaded");
+    requestMapChange(options_.mapName);
+    if (ui_) ui_->setConsoleVisible(false);
+  };
   consoleCommands_["noclip_new"] = [this, requestedState](const auto &arguments) {
     if (!player_) throw std::runtime_error("no player is loaded");
     const bool enabled = requestedState(arguments, player_->state().noclip);
@@ -2153,6 +2199,8 @@ void Run3App::updateDebugOverlay() {
           << ", " << state.position.z << '\n'
           << "Velocity " << state.velocity.x << ", " << state.velocity.y
           << ", " << state.velocity.z << '\n'
+          << "Health " << state.health << " / " << state.maxHealth
+          << (state.godMode ? "  GOD" : "") << '\n'
           << "Grounded " << (state.grounded ? "yes" : "no")
           << "  crouched " << (state.crouched ? "yes" : "no")
           << "  noclip " << (state.noclip ? "yes" : "no")

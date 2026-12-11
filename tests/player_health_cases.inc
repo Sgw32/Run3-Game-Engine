@@ -35,7 +35,7 @@ TEST_CASE("Real Bullet landings apply progressive damage once and god mode prote
     for (int tick = 0; tick < 240; ++tick) static_cast<void>(player.simulateFixedStep());
     const double landed = player.state().health;
     for (int tick = 0; tick < 120; ++tick) static_cast<void>(player.simulateFixedStep());
-    CHECK(player.state().health == landed); // no repeated resting contact damage
+    CHECK(player.state().health >= landed); // no repeated damage; regeneration may have begun
     return landed;
   };
   CHECK(drop(200, false) == 100);
@@ -76,4 +76,34 @@ TEST_CASE("Jumping and teleporting out of a fall do not create false landing dam
   player.setNoclip(false);
   for (int tick = 0; tick < 120; ++tick) static_cast<void>(player.simulateFixedStep());
   CHECK(player.state().health == 100);
+}
+TEST_CASE("Health recovers after a damage-free delay and slows injured movement", "[health][recovery]") {
+  PhysicsWorld world = run3::physics::createBulletPhysicsWorld();
+  const auto floor = addFloor(world);
+  run3::gameplay::PlayerConfig config;
+  CHECK_FALSE(config.deathText);
+  PlayerController player(world, config);
+  player.spawn({0, 100, 0});
+  player.damage(50);
+  for (int tick = 0; tick < 300; ++tick) static_cast<void>(player.simulateFixedStep());
+  CHECK(player.state().health == Catch::Approx(50));
+  for (int tick = 0; tick < 120; ++tick) static_cast<void>(player.simulateFixedStep());
+  CHECK(player.state().health == Catch::Approx(54));
+  player.damage(4);
+  for (int tick = 0; tick < 120; ++tick) static_cast<void>(player.simulateFixedStep());
+  CHECK(player.state().health == Catch::Approx(50));
+  const auto distance = [](double health) {
+    auto movementWorld = run3::physics::createBulletPhysicsWorld();
+    const auto movementFloor = addFloor(movementWorld);
+    PlayerController walker(movementWorld);
+    walker.spawn({0, 100, 0});
+    walker.setHealth(health);
+    walker.setCommand({0, 1, 0, false, false, false});
+    for (int tick = 0; tick < 60; ++tick) static_cast<void>(walker.simulateFixedStep());
+    return std::abs(walker.state().position.z);
+  };
+  CHECK(distance(20) < distance(100) * 0.75);
+  player.damage(100);
+  for (int tick = 0; tick < 600; ++tick) static_cast<void>(player.simulateFixedStep());
+  CHECK_FALSE(player.alive());
 }

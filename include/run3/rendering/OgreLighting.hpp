@@ -30,6 +30,7 @@ public:
                                     std::string_view parameter,
                                     std::string_view value);
   void clearCompositorEffects() noexcept;
+  void setHealthFraction(double fraction) noexcept;
   void writeReport(const std::filesystem::path &, Ogre::RenderWindow &);
   static void configureMaterial(Ogre::Material &, const MaterialDescription &,
                                 LightingSettings, bool tangents = false);

@@ -709,7 +709,7 @@ TEST_CASE("Step 8E NPC gravity event and stable state round trip",
   CHECK_FALSE(fixture.npcs->state("guide")->gravityEnabled);
   CHECK(fixture.services.count<gameplay::SetRuntimeNpcGravity>() == 1);
   const std::string saved = fixture.npcs->serializeState();
-  CHECK(saved.rfind("RUN3_NPC_STATE 2", 0) == 0);
+  CHECK(saved.rfind("RUN3_NPC_STATE 3", 0) == 0);
   CHECK_NOTHROW(fixture.npcs->dispatch({"guide", 26, "1", {}, false}));
   CHECK(fixture.npcs->state("guide")->gravityEnabled);
   CHECK_NOTHROW(fixture.npcs->restoreSerializedState(saved));

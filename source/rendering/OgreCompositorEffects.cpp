@@ -3,6 +3,9 @@
 
 #include <OgreCamera.h>
 #include <OgreCompositor.h>
+#include <OgreCompositionTechnique.h>
+#include <OgreCompositionTargetPass.h>
+#include <OgreCompositionPass.h>
 #include <OgreCompositorManager.h>
 #include <OgreDataStream.h>
 #include <OgreGpuProgramParams.h>
@@ -1210,6 +1213,8 @@ fragment_program Run3/LegacyScheme/BlackFP hlsl
   }
 
   void clear() noexcept {
+    healthTarget = healthSeverity = 0;
+    healthFailed = false;
     if (authoredSchemeSelections != 0 || blackSchemeSelections != 0) {
       try {
         Ogre::LogManager::getSingleton().logMessage(
@@ -1231,6 +1236,54 @@ fragment_program Run3/LegacyScheme/BlackFP hlsl
     }
     instances.clear();
     overrides.clear();
+  }
+
+  void updateHealth(double seconds) {
+    if (healthFailed) return;
+    if (!configured) return;
+    healthSeverity += (healthTarget - healthSeverity) *
+        (1 - std::exp(-std::max(0.0, seconds) * 4));
+    constexpr const char *name = "Run3/HealthColorCorrection";
+    if (healthSeverity < 0.001 && healthTarget < 0.001) {
+      setEnabled(name, false);
+      return;
+    }
+    auto &materials = Ogre::MaterialManager::getSingleton();
+    if (!materials.getByName(name, resourceGroup)) {
+      auto source = materials.getByName("Ogre/Compositor/RunColorCorrection", resourceGroup);
+      if (!source) return;
+      source->clone(name, false, resourceGroup);
+      auto compositor = Ogre::CompositorManager::getSingleton().create(name, resourceGroup);
+      auto *technique = compositor->createTechnique();
+      auto *texture = technique->createTextureDefinition("scene");
+      texture->formatList.push_back(Ogre::PF_A8R8G8B8);
+      auto *input = technique->createTargetPass();
+      input->setOutputName("scene");
+      input->setInputMode(Ogre::CompositionTargetPass::IM_PREVIOUS);
+      auto *output = technique->getOutputTargetPass();
+      output->setInputMode(Ogre::CompositionTargetPass::IM_NONE);
+      auto *quad = output->createPass();
+      quad->setType(Ogre::CompositionPass::PT_RENDERQUAD);
+      quad->setMaterialName(name);
+      quad->setInput(0, "scene");
+    }
+    // Independent pass: chapter Lua's colour settings remain the base image.
+    setParameter(name, "sater", std::to_string(1 - 0.8 * healthSeverity));
+    setParameter(name, "brit", "1");
+    setParameter(name, "rc", std::to_string(1 + 0.35 * healthSeverity));
+    setParameter(name, "gc", std::to_string(1 - 0.55 * healthSeverity));
+    setParameter(name, "bc", std::to_string(1 - 0.55 * healthSeverity));
+    setEnabled(name, true);
+  }
+  void setHealthFraction(double fraction) noexcept {
+    healthTarget = 1 - std::clamp(fraction, 0.0, 1.0);
+  }
+  void healthFailure(const std::exception &error) noexcept {
+    healthFailed = true;
+    try {
+      setEnabled("Run3/HealthColorCorrection", false);
+      Ogre::LogManager::getSingleton().logMessage(std::string("Health colour effect disabled: ") + error.what());
+    } catch (...) {}
   }
 
 private:
@@ -1331,6 +1384,8 @@ private:
 
   Ogre::Viewport &viewport;
   bool configured{};
+  double healthTarget{}, healthSeverity{};
+  bool healthFailed{};
   bool materialListenerRegistered{};
   Ogre::RenderQueue *renderQueue{};
   Ogre::RenderQueue::RenderableListener *previousRenderableListener{};
@@ -1368,7 +1423,15 @@ void OgreCompositorEffects::setShaderParameter(
     const std::string_view value) {
   impl_->setParameter(material, parameter, value);
 }
-void OgreCompositorEffects::update(const double) noexcept {}
+void OgreCompositorEffects::update(const double seconds) noexcept {
+  try { impl_->updateHealth(seconds); }
+  catch (const std::exception &error) {
+    impl_->healthFailure(error);
+  }
+}
+void OgreCompositorEffects::setHealthFraction(double fraction) noexcept {
+  impl_->setHealthFraction(fraction);
+}
 void OgreCompositorEffects::clear() noexcept { impl_->clear(); }
 
 } // namespace run3::rendering

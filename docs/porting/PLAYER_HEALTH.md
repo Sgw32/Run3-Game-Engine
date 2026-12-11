@@ -1,10 +1,23 @@
 # Player health and hostile attacks
 
 Players spawn with 100 health. Damage from NPCs, scripted damage events, and
-landings uses the same clamped health pool. Health does not regenerate.
-At zero health, movement, inventory use, and attacks are disabled. The death
-message offers **R** to reload the current map. Reloading starts a fresh map
+landings uses the same clamped health pool. Living players regenerate two
+health per second after five seconds without damage. Damage restarts this delay.
+Low health reduces walking/running speed and smoothly desaturates and reddens
+the image through a separate color-correction pass. Chapter color settings
+remain intact. Colors recover as health regenerates. At zero health, movement,
+inventory use, and attacks are disabled. **R** reloads the current map. The death
+overlay is disabled by default. Reloading starts a fresh map
 instance with full health; it is not a checkpoint restore.
+
+Death starts the camera-relative `fall` cutscene from `run3/core/fall.xml`,
+next to `shock.xml` (with `run3/game/fall.xml` as a fallback location).
+The default fall is half-strength shock: a 40 cm drop and half the tilt,
+without the get-up motion or shock timers. Its `holdFinal="true"` setting
+keeps the fallen camera and hidden HUD until revival or map reload.
+`health 100` releases the fall camera; a later death starts it afresh.
+The death overlay setting does not affect the fall scene. Other games can
+customize its frames or omit the file to retain the previous death camera.
 
 With Developer mode enabled, the console supports:
 
@@ -36,6 +49,21 @@ ladders, authored freezes, and scripted train parenting clear the accumulated
 fall state. Leaving those modes still permits damage from a subsequent fall.
 The thresholds and maximum health are fields on `PlayerConfig`.
 
+Optional entries in `run3/core/player.cfg` (or user overrides):
+
+```ini
+player.death-text=false
+player.health-color-effect=true
+player.regeneration-delay=5
+player.regeneration-rate=2
+player.minimum-health-speed=0.55
+```
+
+Set `player.death-text=true` to show the death overlay, or regeneration rate
+to zero to disable recovery. Minimum health speed is a multiplier from 0 to 1
+(exclusive of zero); speed scales linearly back to normal at full health.
+The health shader uses the port's translated legacy color-correction material.
+
 ## NPCs
 
 `npc_enemy` NPCs perceive and pursue the player, update their goal as the
@@ -54,15 +82,29 @@ Optional NPC XML attributes:
 | `attackDamage` | `10` | Health lost per successful attack. |
 | `attackInterval` | `1` | Seconds between attacks. |
 | `attackAnimation` | `Attack` | Animation used while in attack range. |
+| `attackWindup` | `0.2` | Idle pause before each strike, in seconds. |
+| `attackDuration` | `0.45` | Duration of a non-looping strike. |
+| `attackBurst` | `3` | Strikes before a longer rest (integer 1–100). |
+| `attackRest` | `2.5` | Extra recovery time after a burst. |
+| `personalSpace` | `12` | Extra horizontal clearance between NPC bodies, in cm. |
 
 The default `Attack` animation recognizes common `Attack1`, `Attack2`, `attack`,
 `Shoot`, `shoot`, and `Fire` aliases. Missing animations retain the existing
 warning behavior; damage does not require a particular skeletal clip. Damage
-is applied directly at attack cadence; this does not add simulated projectiles.
+is applied once, 40% into a strike, after its windup. Between strikes NPCs
+return to idle; after a burst they rest. Leaving reach cancels a swing without
+bypassing recovery. This does not add simulated projectiles.
 Cooldowns use elapsed simulation seconds, including throttled NPC updates.
 Legacy NPC event 11 (`SetAi`) accepts `0`/`false` to disable AI and `1`/`true`
 to enable it. Perception, range and attack settings come from map content;
 this change does not convert neutral campaign characters into hostiles.
+
+Skeletal activities crossfade over 0.2 seconds, including interrupted blends;
+facial pose tracks retain their independent weights. NPC collision masks include
+other NPCs. Navigation tests each proposed movement segment against nearby NPC
+bodies plus personal space, waits in idle when blocked, and retries once a second.
+Initially overlapping placements may move apart. This is waiting behavior, not
+crowd routing around a stationary NPC.
 
 ## Checks
 

@@ -102,6 +102,9 @@ public:
   bool startCutscene(std::string_view name);
   // Configure the reusable authored shock effect before startup.
   void setShockCutscene(content::AuthoredElement definition);
+  void setFallCutscene(content::AuthoredElement definition);
+  bool startFallCutscene();
+  void stopFallCutscene();
   bool skipCutscene();
   [[nodiscard]] double cutsceneTimeScale() const noexcept;
   bool exitComputer();

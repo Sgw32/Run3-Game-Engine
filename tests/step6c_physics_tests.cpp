@@ -321,6 +321,26 @@ TEST_CASE("Player pressure cannot push NPCs but scripted movement remains availa
   CHECK_THAT(scene.transform(npcId).position.z, WithinAbs(stopped.z, 0.001));
 }
 
+TEST_CASE("NPC collision masks allow one NPC to land on another", "[npc][physics][collision]") {
+  PhysicsWorld world = run3::physics::createBulletPhysicsWorld();
+  DynamicPhysicsScene scene(world);
+  DynamicEntityDesc lower{"lower", BodyType::Npc, Shape::box({20, 100, 20})};
+  lower.motion = BodyMotion::Static;
+  lower.massKg = 0;
+  lower.transform.position = {0, 100, 0};
+  lower.group = CollisionGroup::Npc;
+  lower.mask = run3::gameplay::npcCollisionMask();
+  static_cast<void>(scene.createEntity(lower));
+  DynamicEntityDesc upper{"upper", BodyType::Npc, Shape::box({20, 100, 20})};
+  upper.massKg = 80;
+  upper.transform.position = {0, 500, 0};
+  upper.group = CollisionGroup::Npc;
+  upper.mask = run3::gameplay::npcCollisionMask();
+  const auto upperId = scene.createEntity(upper);
+  for (int tick = 0; tick < 180; ++tick) static_cast<void>(world.advance(step));
+  CHECK_THAT(scene.transform(upperId).position.y, WithinAbs(300, 0.5));
+}
+
 TEST_CASE("Station passengers land on train collision after a long parented ride",
           "[npc][train][physics]") {
   PhysicsWorld world = run3::physics::createBulletPhysicsWorld();

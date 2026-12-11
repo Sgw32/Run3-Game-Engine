@@ -746,6 +746,11 @@ Run3AppOptions loadRun3AppOptions(int argc, char **argv,
   options.player.groundProbe = configuredDouble(configuration, "player.ground-probe", 8.0);
   options.player.interactionDistance = configuredDouble(configuration, "player.use-distance", 250.0);
   options.player.weaponDistance = configuredDouble(configuration, "player.weapon-distance", 100000.0);
+  options.player.deathText = configuredBool(configuration, "player.death-text", false);
+  options.player.healthColorEffect = configuredBool(configuration, "player.health-color-effect", true);
+  options.player.regenerationDelay = configuredDouble(configuration, "player.regeneration-delay", 5.0);
+  options.player.regenerationPerSecond = configuredDouble(configuration, "player.regeneration-rate", 2.0);
+  options.player.minimumHealthSpeed = configuredDouble(configuration, "player.minimum-health-speed", 0.55);
   options.verticalFovDegrees = configuredDouble(configuration, "fov", 75.0);
   if (options.verticalFovDegrees < 35.0 ||
       options.verticalFovDegrees > 120.0) {
@@ -954,16 +959,22 @@ int Run3App::run() {
           ++simulatedSteps_;
         }
         const auto vitals = player_->state();
+        if (lighting_) lighting_->setHealthFraction(options_.player.healthColorEffect
+            ? vitals.health / vitals.maxHealth : 1.0);
         if (vitals.health != lastPlayerHealth_) {
-          consoleLine("Health: " + std::to_string(vitals.health) + " / " +
-                      std::to_string(vitals.maxHealth));
+          if (std::floor(vitals.health) != std::floor(lastPlayerHealth_))
+            consoleLine("Health: " + std::to_string(vitals.health) + " / " +
+                        std::to_string(vitals.maxHealth));
           if (vitals.health <= 0.0 && lastPlayerHealth_ > 0.0) {
             if (ui_) ui_->closeInventory();
             if (sequenceRuntime_) static_cast<void>(sequenceRuntime_->exitComputer());
-            if (sequenceServices_) sequenceServices_->submit(gameplay::SetRuntimeSubtitle{
+            if (sequenceRuntime_) static_cast<void>(sequenceRuntime_->startFallCutscene());
+            if (sequenceServices_ && options_.player.deathText) sequenceServices_->submit(gameplay::SetRuntimeSubtitle{
                 "You died. Press R to restart.", 3600.0});
             consoleLine("You died. Press R to restart, or use respawn in the console.");
           }
+          if (vitals.health > 0.0 && lastPlayerHealth_ <= 0.0 && sequenceRuntime_)
+            sequenceRuntime_->stopFallCutscene();
           lastPlayerHealth_ = vitals.health;
         }
         if (staticMap_) {
@@ -1574,6 +1585,19 @@ void Run3App::loadMap(const std::string &mapName) {
         if (declaration.tag == "cutscene" && declaration.attribute("name") &&
             *declaration.attribute("name") == "shock") {
           sequenceRuntime_->setShockCutscene(declaration);
+          break;
+        }
+      }
+    }
+    auto fallFile = options_.paths.contentPath("run3/core/fall.xml");
+    if (!std::filesystem::exists(fallFile))
+      fallFile = options_.paths.contentPath("run3/game/fall.xml");
+    if (std::filesystem::exists(fallFile)) {
+      const auto fall = content::loadSequenceDefinition(fallFile);
+      for (const auto &declaration : fall.declarations) {
+        if (declaration.tag == "cutscene" && declaration.attribute("name") &&
+            *declaration.attribute("name") == "fall") {
+          sequenceRuntime_->setFallCutscene(declaration);
           break;
         }
       }

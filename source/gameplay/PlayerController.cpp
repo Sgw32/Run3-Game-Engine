@@ -81,7 +81,11 @@ PlayerController::PlayerController(physics::PhysicsWorld &world,
       !std::isfinite(config_.maxHealth) || config_.maxHealth <= 0.0 ||
       !std::isfinite(config_.safeLandingSpeed) || config_.safeLandingSpeed < 0.0 ||
       !std::isfinite(config_.lethalLandingSpeed) ||
-      config_.lethalLandingSpeed <= config_.safeLandingSpeed) {
+      config_.lethalLandingSpeed <= config_.safeLandingSpeed ||
+      !std::isfinite(config_.regenerationDelay) || config_.regenerationDelay < 0 ||
+      !std::isfinite(config_.regenerationPerSecond) || config_.regenerationPerSecond < 0 ||
+      !std::isfinite(config_.minimumHealthSpeed) || config_.minimumHealthSpeed <= 0 ||
+      config_.minimumHealthSpeed > 1) {
     throw std::invalid_argument("invalid player controller configuration");
   }
 }
@@ -89,6 +93,7 @@ PlayerController::PlayerController(physics::PhysicsWorld &world,
 void PlayerController::spawn(physics::Vec3 centrePosition) {
   health_ = config_.maxHealth;
   fallingSpeed_ = 0.0;
+  sinceDamage_ = 0.0;
   releasePickedBody();
   command_ = {};
   jumpWasDown_ = false;
@@ -221,6 +226,13 @@ void PlayerController::fixedUpdate(double seconds) {
   if (seconds <= 0.0) {
     return;
   }
+  if (alive()) {
+    const double before = std::max(0.0, sinceDamage_ - config_.regenerationDelay);
+    sinceDamage_ += seconds;
+    const double after = std::max(0.0, sinceDamage_ - config_.regenerationDelay);
+    health_ = std::min(config_.maxHealth,
+        health_ + (after - before) * config_.regenerationPerSecond);
+  }
   if (frozen_ || !alive()) return;
   if (noclip_) {
     // Noclip is an explicit developer override.  Keep the scripted binding
@@ -289,7 +301,9 @@ void PlayerController::fixedUpdate(double seconds) {
   tryStep(horizontal);
 
   physics::Vec3 velocity = world_->linearVelocity(body_);
-  const double speed = command_.run ? config_.runSpeed : config_.walkSpeed;
+  const double healthSpeed = config_.minimumHealthSpeed +
+      (1.0 - config_.minimumHealthSpeed) * health_ / config_.maxHealth;
+  const double speed = (command_.run ? config_.runSpeed : config_.walkSpeed) * healthSpeed;
   velocity.x = horizontal.x * speed;
   velocity.z = horizontal.z * speed;
   if (onLadder_) {
@@ -339,6 +353,7 @@ double PlayerController::damage(double amount) {
   if (godMode_ || !alive()) return 0.0;
   const double lost = std::min(amount, health_);
   health_ -= lost;
+  if (lost > 0) sinceDamage_ = 0.0;
   if (!alive()) {
     command_ = {};
     if (body_.valid()) world_->setLinearVelocity(body_, {});
@@ -351,6 +366,7 @@ void PlayerController::setHealth(double health) {
   if (!std::isfinite(health) || health < 0.0 || health > config_.maxHealth)
     throw std::invalid_argument("health must be between zero and maximum health");
   health_ = health;
+  sinceDamage_ = 0.0;
   if (!alive()) {
     command_ = {};
     if (body_.valid()) world_->setLinearVelocity(body_, {});

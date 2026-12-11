@@ -385,6 +385,7 @@ public:
     bool active{};
     bool skipping{};
     bool fromCamera{};
+    bool holdFinal{};
     physics::Transform cameraOrigin;
     std::string music;
   };
@@ -588,6 +589,7 @@ public:
     scene.definition = &element;
     scene.name = attribute(element, "name", "undefined");
     scene.fromCamera = boolean(element, "fromcam", false);
+    scene.holdFinal = boolean(element, "holdFinal", false);
     scene.lengthTicks = std::max<std::uint64_t>(
         1, secondsToTicks(number(element, "length", 20.0)));
     scene.skipMultiplier = number(element, "skipAnimSpeed", 3.0);
@@ -648,6 +650,9 @@ public:
   bool startCutscene(std::string_view name) {
     Cutscene *scene = findCutscene(name);
     if (scene == nullptr) return false;
+    // A death fall owns the camera until revival or a map reload. Consume
+    // late chapter/shock requests without interrupting or restarting it.
+    if (activeCutscene != nullptr && activeCutscene->name == "fall") return true;
     finishCutscene();
     for (CutsceneRun &run : scene->runs) run.fired = false;
     scene->elapsedTicks = 0;
@@ -1327,7 +1332,7 @@ public:
       updateCutsceneCamera(scene);
       if (presentationTick >= scene.lengthTicks) {
         if (scene.infinite) scene.elapsedTicks = 0;
-        else finishCutscene();
+        else if (!scene.holdFinal) finishCutscene();
       }
     }
   }
@@ -1473,6 +1478,7 @@ public:
   std::vector<QueuedAction> queue;
   std::vector<Cutscene> cutscenes;
   std::unique_ptr<AuthoredElement> shockDefinition;
+  std::unique_ptr<AuthoredElement> fallDefinition;
   Cutscene *activeCutscene{};
   Record *activeComputer{};
   double computerEntryFov{75.0};
@@ -1532,7 +1538,8 @@ bool SequenceRuntime::handleInput(const InputEvent &event) {
            event.type == InputEventType::MousePressed ||
            event.type == InputEventType::MouseReleased;
   }
-  if (impl_->activeCutscene != nullptr && event.key == Key::Space) {
+  if (impl_->activeCutscene != nullptr && impl_->activeCutscene->name != "fall" &&
+      event.key == Key::Space) {
     if (event.type == InputEventType::KeyPressed) {
       impl_->activeCutscene->skipping = true;
       return true;
@@ -1557,8 +1564,25 @@ void SequenceRuntime::setShockCutscene(content::AuthoredElement definition) {
   impl_->shockDefinition = std::make_unique<AuthoredElement>(std::move(definition));
   impl_->addCutscene(*impl_->shockDefinition);
 }
+void SequenceRuntime::setFallCutscene(content::AuthoredElement definition) {
+  if (impl_->isStarted) throw std::logic_error("configure fall before sequence startup");
+  if (impl_->findCutscene("fall") != nullptr) return;
+  if (definition.tag != "cutscene" || attribute(definition, "name") != "fall")
+    throw std::invalid_argument("expected the authored fall cutscene");
+  impl_->fallDefinition = std::make_unique<AuthoredElement>(std::move(definition));
+  impl_->addCutscene(*impl_->fallDefinition);
+}
+bool SequenceRuntime::startFallCutscene() {
+  static_cast<void>(impl_->exitComputer());
+  return impl_->startCutscene("fall");
+}
+void SequenceRuntime::stopFallCutscene() {
+  if (impl_->activeCutscene != nullptr && impl_->activeCutscene->name == "fall")
+    impl_->finishCutscene();
+}
 bool SequenceRuntime::skipCutscene() {
   if (impl_->activeCutscene == nullptr) return false;
+  if (impl_->activeCutscene->name == "fall") return false;
   impl_->activeCutscene->skipping = true;
   return true;
 }

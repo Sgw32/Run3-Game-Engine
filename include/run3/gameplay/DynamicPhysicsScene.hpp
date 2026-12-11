@@ -16,6 +16,7 @@ using PhysicsEntityId = std::uint64_t;
 // sides' masks to accept a pair, including separately authored train parts.
 [[nodiscard]] constexpr physics::CollisionMask npcCollisionMask() noexcept {
   return physics::collisionMask(physics::CollisionGroup::Player) |
+         physics::collisionMask(physics::CollisionGroup::Npc) |
          physics::collisionMask(physics::CollisionGroup::World) |
          physics::collisionMask(physics::CollisionGroup::Dynamic) |
          physics::collisionMask(physics::CollisionGroup::Door) |

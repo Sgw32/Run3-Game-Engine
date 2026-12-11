@@ -28,6 +28,11 @@ struct PlayerConfig {
   // Game units are centimetres: safe through ~2.9 m, lethal near 10 m.
   double safeLandingSpeed{750.0};
   double lethalLandingSpeed{1400.0};
+  bool deathText{false};
+  bool healthColorEffect{true};
+  double regenerationDelay{5.0};
+  double regenerationPerSecond{2.0};
+  double minimumHealthSpeed{0.55};
 };
 
 struct PlayerCommand {
@@ -116,6 +121,7 @@ private:
   double yaw_{};
   double health_{100.0};
   double fallingSpeed_{};
+  double sinceDamage_{};
   bool godMode_{};
   bool grounded_{};
   bool crouched_{};

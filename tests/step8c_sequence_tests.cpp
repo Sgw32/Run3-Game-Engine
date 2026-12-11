@@ -8,6 +8,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
@@ -1255,3 +1256,48 @@ TEST_CASE("shockCutScene uses authored camera relative motion and can repeat", "
   }
   CHECK(fixture.services.count<gameplay::PlayRuntimeEffect>() == 2);
 }
+TEST_CASE("Death fall holds the half-shock pose until revival and can repeat", "[sequence][fall]") {
+  FixtureRuntime fixture;
+  const auto fall = content::loadSequenceDefinition(
+      sourceRoot / "tests/fixtures/step8c/content/run3/core/fall.xml");
+  const auto found = std::find_if(fall.declarations.begin(), fall.declarations.end(),
+      [](const auto &item) { return item.tag == "cutscene"; });
+  REQUIRE(found != fall.declarations.end());
+  fixture.runtime->setFallCutscene(*found);
+  fixture.services.cameraPose = {{100, 200, 300}, {}};
+  fixture.runtime->start();
+  for (int repeat = 0; repeat < 2; ++repeat) {
+    REQUIRE(fixture.runtime->startCutscene("music-sync"));
+    fixture.services.cameraPose.position.x += 100;
+    const auto origin = fixture.services.cameraPose;
+    REQUIRE(fixture.runtime->startFallCutscene());
+    CHECK(fixture.runtime->presentation().activeCutscene == "fall");
+    CHECK(fixture.runtime->presentation().camera->position == origin.position);
+    CHECK(fixture.runtime->presentation().playerFrozen);
+    CHECK_FALSE(fixture.runtime->presentation().hudVisible);
+    CHECK_FALSE(fixture.runtime->skipCutscene());
+    for (int tick = 0; tick < 12; ++tick) fixture.runtime->fixedUpdate();
+    const auto fallen = *fixture.runtime->presentation().camera;
+    CHECK(fallen.position.x == Catch::Approx(origin.position.x));
+    CHECK(fallen.position.y == Catch::Approx(origin.position.y - 40));
+    CHECK(fallen.position.z == Catch::Approx(origin.position.z));
+    CHECK(fallen.rotation.w == Catch::Approx(0.922).margin(0.002));
+    // Repeated damage/late scene requests cannot restart the death fall.
+    REQUIRE(fixture.runtime->startFallCutscene());
+    CHECK(fixture.runtime->presentation().camera->position == fallen.position);
+    REQUIRE(fixture.runtime->startCutscene("music-sync"));
+    CHECK(fixture.runtime->presentation().activeCutscene == "fall");
+    for (int tick = 0; tick < 600; ++tick) fixture.runtime->fixedUpdate();
+    CHECK(fixture.runtime->presentation().activeCutscene == "fall");
+    CHECK(fixture.runtime->presentation().camera->position == fallen.position);
+    CHECK(fixture.runtime->presentation().camera->rotation == fallen.rotation);
+    fixture.runtime->stopFallCutscene();
+    CHECK(fixture.runtime->presentation().activeCutscene.empty());
+    CHECK_FALSE(fixture.runtime->presentation().camera.has_value());
+    CHECK_FALSE(fixture.runtime->presentation().playerFrozen);
+  }
+  // Unlike shock.xml, fall.xml must not run shock/get-up timers or pain audio.
+  CHECK(fixture.services.count<gameplay::PlayRuntimeEffect>() == 0);
+}
+
+#include "tlwdolg_cases.inc"

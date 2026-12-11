@@ -140,6 +140,13 @@ struct NpcSystem::Impl {
     double farFind{1000.0}, attackDistance{130.0}, headshotDistance{20.0};
     double attackDamage{10.0}, attackInterval{1.0};
     double perceptionSeconds{}, attackSeconds{};
+    // 0 ready/approach, 1 windup, 2 strike, 3 recovery/fatigue.
+    int attackPhase{};
+    double phaseTime{}, attackWindup{0.2}, attackDuration{0.45}, fatigueRest{2.5};
+    int swings{}, burstLength{3};
+    bool strikeHit{};
+    physics::Vec3 bodyHalf{20, 90, 20};
+    double personalSpace{12};
     std::string attackAnimation{"Attack"};
     bool aiEnabled{true};
     double movementMultiplier{1.0}, yShift{};
@@ -195,8 +202,19 @@ struct NpcSystem::Impl {
       npc.attackDamage = number(*element, "attackDamage", 10.0);
       npc.attackInterval = number(*element, "attackInterval", 1.0);
       npc.attackAnimation = attribute(*element, "attackAnimation", "Attack");
+      npc.attackWindup = number(*element, "attackWindup", 0.2);
+      npc.attackDuration = number(*element, "attackDuration", 0.45);
+      npc.fatigueRest = number(*element, "attackRest", 2.5);
+      const double burst = number(*element, "attackBurst", 3);
+      if (burst < 1 || burst > 100 || std::floor(burst) != burst)
+        throw std::runtime_error(origin(*element) + ": attackBurst must be an integer from 1 to 100");
+      npc.burstLength = static_cast<int>(burst);
+      npc.personalSpace = number(*element, "personalSpace", 12.0);
       if (npc.attackDamage < 0 || npc.attackInterval <= 0 || npc.attackDistance < 0)
         throw std::runtime_error(origin(*element) + ": invalid attack settings");
+      if (npc.attackWindup < 0 || npc.attackDuration <= 0 || npc.fatigueRest < 0 ||
+          npc.burstLength < 1 || npc.personalSpace < 0)
+        throw std::runtime_error(origin(*element) + ": invalid attack timing or spacing");
       npc.headshotDistance = number(*element, "headshotDist", 20.0);
       if (const auto *far = element->firstChild("farFind"))
         npc.farFind = number(*far, "dist", 1000.0);
@@ -291,11 +309,29 @@ struct NpcSystem::Impl {
     });
     return it == records.end() ? nullptr : &*it;
   }
-  void setAnimation(Record &npc, std::string name) {
+  void setAnimation(Record &npc, std::string name, bool loop = true) {
     if (!npc.animated || npc.publicState.animation == name) return;
     npc.publicState.animation = std::move(name);
     services->submit(PlayRuntimeAnimation{npc.publicState.handle,
-                                           npc.publicState.animation, true});
+                                           npc.publicState.animation, loop});
+  }
+  bool movementClear(const Record &npc, physics::Vec3 from, physics::Vec3 next) const {
+    for (const auto &other : records) {
+      if (&npc == &other || other.publicState.state == NpcState::Dead || !other.parent.empty()) continue;
+      const auto p = other.publicState.transform.position;
+      if (std::abs(p.y - next.y) >= npc.bodyHalf.y + other.bodyHalf.y) continue;
+      const double minimum = std::hypot(npc.bodyHalf.x, npc.bodyHalf.z) +
+                             std::hypot(other.bodyHalf.x, other.bodyHalf.z) +
+                             std::max(npc.personalSpace, other.personalSpace);
+      const double before = std::hypot(from.x - p.x, from.z - p.z);
+      const double after = std::hypot(next.x - p.x, next.z - p.z);
+      if (after > before + 1e-9 && before < minimum) continue; // permit escape from an authored overlap
+      const double dx = next.x - from.x, dz = next.z - from.z;
+      const double d2 = dx * dx + dz * dz;
+      const double t = d2 > 1e-12 ? std::clamp(((p.x - from.x) * dx + (p.z - from.z) * dz) / d2, 0.0, 1.0) : 0;
+      if (std::hypot(from.x + t * dx - p.x, from.z + t * dz - p.z) < minimum) return false;
+    }
+    return true;
   }
   void setGoal(Record &npc, physics::Vec3 goal) {
     const bool wasBlocked = npc.publicState.state == NpcState::Blocked &&
@@ -410,6 +446,7 @@ void NpcSystem::start() {
       // Use the fitted Bullet body, not a fixed width which rejects passages
       // that small NPCs (including tlwcao's Mezhin) can actually traverse.
       npc.navigationClearance = std::max(half->x, half->z);
+      npc.bodyHalf = *half;
     }
     // Place the body on a floor immediately when one is below the authored
     // spawn. It remains a dynamic Bullet body afterward, so gravity continues
@@ -477,7 +514,6 @@ void NpcSystem::fixedUpdate(double seconds) {
         !impl_->services->runtimeFacialActive(npc.publicState.handle) &&
         impl_->services->playerAttackable()) {
       npc.perceptionSeconds += updateSeconds;
-      npc.attackSeconds = std::min(npc.attackInterval, npc.attackSeconds + updateSeconds);
       const auto player = impl_->services->playerPosition();
       const double gap = separation(npc.publicState.transform.position, player);
       const bool visible = gap <= std::max(npc.farFind, npc.attackDistance) &&
@@ -486,7 +522,6 @@ void NpcSystem::fixedUpdate(double seconds) {
         attacking = true;
         npc.path.clear();
         npc.publicState.state = NpcState::Idle;
-        impl_->setAnimation(npc, npc.attackAnimation);
         const double dx = player.x - npc.publicState.transform.position.x;
         const double dz = player.z - npc.publicState.transform.position.z;
         if (std::hypot(dx, dz) > 1e-6) {
@@ -494,15 +529,53 @@ void NpcSystem::fixedUpdate(double seconds) {
           npc.publicState.transform.rotation = {std::cos(yaw / 2), 0, std::sin(yaw / 2), 0};
           impl_->services->submit(SetRuntimeTransform{npc.publicState.handle, npc.publicState.transform});
         }
-        if (npc.attackSeconds + 1e-9 >= npc.attackInterval) {
-          npc.attackSeconds = 0.0;
-          impl_->services->submit(DamageRuntimePlayer{npc.attackDamage});
+        double remaining = updateSeconds;
+        for (int transition = 0; remaining > 1e-9 && transition < 16; ++transition) {
+          if (npc.attackPhase == 0) {
+            npc.attackPhase = 1; npc.phaseTime = 0;
+            impl_->setAnimation(npc, "Idle1");
+          }
+          const double duration = npc.attackPhase == 1 ? npc.attackWindup :
+              npc.attackPhase == 2 ? npc.attackDuration : npc.attackSeconds;
+          const double advance = std::min(remaining, std::max(0.0, duration - npc.phaseTime));
+          npc.phaseTime += advance; remaining -= advance;
+          if (npc.attackPhase == 2 && !npc.strikeHit &&
+              npc.phaseTime + 1e-9 >= npc.attackDuration * 0.4) {
+            npc.strikeHit = true;
+            impl_->services->submit(DamageRuntimePlayer{npc.attackDamage});
+          }
+          if (npc.phaseTime + 1e-9 < duration) break;
+          npc.phaseTime = 0;
+          if (npc.attackPhase == 1) {
+            npc.attackPhase = 2; npc.strikeHit = false;
+            impl_->setAnimation(npc, npc.attackAnimation, false);
+          } else if (npc.attackPhase == 2) {
+            npc.attackPhase = 3;
+            npc.attackSeconds = std::max(0.1, npc.attackInterval - npc.attackWindup - npc.attackDuration);
+            if (++npc.swings >= npc.burstLength) {
+              npc.attackSeconds += npc.fatigueRest; npc.swings = 0;
+            }
+            impl_->setAnimation(npc, "Idle1");
+          } else { npc.attackPhase = 0; }
         }
       } else if (visible && gap <= npc.farFind && npc.perceptionSeconds + 1e-9 >= 0.5) {
         npc.avoidPlayer = false;
         impl_->setGoal(npc, player);
       }
       if (npc.perceptionSeconds >= 0.5) npc.perceptionSeconds = std::fmod(npc.perceptionSeconds, 0.5);
+    }
+    if (!attacking) {
+      // Leaving reach cancels a swing, but must not bypass recovery/fatigue.
+      if (npc.attackPhase == 1 || npc.attackPhase == 2) {
+        impl_->setAnimation(npc, "Idle1");
+        npc.attackPhase = 3; npc.phaseTime = 0;
+        npc.attackSeconds = npc.attackInterval;
+      } else if (npc.attackPhase == 3) {
+        npc.phaseTime += updateSeconds;
+        if (npc.phaseTime >= npc.attackSeconds) {
+          npc.attackPhase = 0; npc.phaseTime = 0;
+        }
+      }
     }
     if (attacking) continue;
     if (!npc.parent.empty()) {
@@ -538,6 +611,7 @@ void NpcSystem::fixedUpdate(double seconds) {
         continue;
       }
       auto &position = npc.publicState.transform.position;
+      const auto beforeMovement = position;
       const double targetX = target.x - position.x;
       const double targetZ = target.z - position.z;
       const double gap = std::sqrt(targetX * targetX + targetZ * targetZ);
@@ -592,6 +666,14 @@ void NpcSystem::fixedUpdate(double seconds) {
         const double yaw = std::atan2(-dx, -dz) * 0.5;
         npc.publicState.transform.rotation = {std::cos(yaw), 0,
                                                std::sin(yaw), 0};
+      }
+      if (!impl_->movementClear(npc, beforeMovement, position)) {
+        position = beforeMovement;
+        npc.requestedMove = 0;
+        npc.publicState.state = NpcState::Blocked;
+        npc.pathRetrySeconds = 0;
+        impl_->setAnimation(npc, "Idle1");
+        continue;
       }
       impl_->services->submit(SetRuntimeTransform{npc.publicState.handle,
                                                    npc.publicState.transform});
@@ -853,7 +935,7 @@ std::string NpcSystem::serializeState() const {
   std::ostringstream output;
   output.imbue(std::locale::classic());
   output << std::setprecision(17);
-  output << "RUN3_NPC_STATE 2\n" << impl_->records.size() << '\n';
+  output << "RUN3_NPC_STATE 3\n" << impl_->records.size() << '\n';
   for (const auto &npc : impl_->records) {
     output << std::quoted(npc.publicState.name) << ' '
            << static_cast<int>(npc.publicState.state) << ' '
@@ -868,7 +950,9 @@ std::string NpcSystem::serializeState() const {
            << npc.publicState.goal.z << ' ' << npc.publicState.health << ' '
            << std::quoted(npc.publicState.animation) << ' '
            << std::quoted(npc.parent) << ' ' << npc.gravityEnabled << ' '
-           << npc.flashlight << '\n';
+           << npc.flashlight << ' ' << npc.attackPhase << ' ' << npc.phaseTime << ' '
+           << npc.swings << ' ' << npc.attackSeconds << ' ' << npc.strikeHit << ' '
+           << npc.aiEnabled << '\n';
   }
   return output.str();
 }
@@ -882,7 +966,7 @@ void NpcSystem::restoreSerializedState(std::string_view state) {
   int version{};
   std::size_t count{};
   if (!(input >> magic >> version >> count) || magic != "RUN3_NPC_STATE" ||
-      (version < 1 || version > 2) || count != impl_->records.size())
+      (version < 1 || version > 3) || count != impl_->records.size())
     throw std::invalid_argument("NPC save does not match loaded map");
   for (auto &npc : impl_->records) {
     std::string name, animation, parent;
@@ -906,6 +990,12 @@ void NpcSystem::restoreSerializedState(std::string_view state) {
     npc.flashlight = false;
     if (version >= 2 && !(input >> npc.flashlight))
       throw std::invalid_argument("invalid NPC flashlight state");
+    npc.attackPhase = 0; npc.phaseTime = 0; npc.swings = 0;
+    if (version >= 3 && (!(input >> npc.attackPhase >> npc.phaseTime >> npc.swings >>
+        npc.attackSeconds >> npc.strikeHit >> npc.aiEnabled) || npc.attackPhase < 0 ||
+        npc.attackPhase > 3 || !std::isfinite(npc.phaseTime) || npc.phaseTime < 0 ||
+        !std::isfinite(npc.attackSeconds) || npc.attackSeconds < 0 || npc.swings < 0))
+      throw std::invalid_argument("invalid NPC combat state");
     impl_->services->submit(SetNpcFlashlight{npc.publicState.handle,
         npc.flashlight && npc.publicState.state != NpcState::Dead});
     npc.publicState.animation = std::move(animation);
@@ -919,7 +1009,7 @@ void NpcSystem::restoreSerializedState(std::string_view state) {
     impl_->services->submit(SetRuntimeCollision{npc.publicState.handle, alive});
     if (!npc.publicState.animation.empty())
       impl_->services->submit(PlayRuntimeAnimation{
-          npc.publicState.handle, npc.publicState.animation, true});
+          npc.publicState.handle, npc.publicState.animation, npc.attackPhase != 2});
   }
   impl_->markPublicStatesDirty();
 }

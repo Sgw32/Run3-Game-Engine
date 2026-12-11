@@ -10,6 +10,7 @@
 #include <run3/gameplay/OgreNodeAttachment.hpp>
 #include <run3/gameplay/OgreFacialPoseLayout.hpp>
 #include <run3/gameplay/OgreNpcBodyFit.hpp>
+#include <run3/gameplay/OgreNpcAnimationBlend.hpp>
 #include <OgreDefaultHardwareBufferManager.h>
 #include <OgreMeshManager.h>
 #include <OgreMaterialManager.h>
@@ -25,6 +26,30 @@
 
 using namespace run3;
 using namespace run3::rendering;
+
+TEST_CASE("NPC animation crossfades preserve facial tracks and interrupted blends", "[npc][animation]") {
+  Ogre::AnimationStateSet states;
+  auto *idle = states.createAnimationState("Idle1", 0, 2);
+  auto *walk = states.createAnimationState("Walk", 0, 2);
+  auto *attack = states.createAnimationState("Attack", 0, 1);
+  auto *face = states.createAnimationState("Run3/Facial/test", 0, 1);
+  face->setEnabled(true); face->setWeight(0.7F);
+  gameplay::detail::NpcAnimationBlend blend;
+  blend.start(states, *idle, true);
+  CHECK(idle->getWeight() == Catch::Approx(1));
+  blend.start(states, *walk, true);
+  blend.advance(0.1);
+  CHECK(idle->getWeight() == Catch::Approx(0.5));
+  CHECK(walk->getWeight() == Catch::Approx(0.5));
+  blend.start(states, *attack, false);
+  blend.advance(0.1);
+  CHECK(idle->getWeight() + walk->getWeight() + attack->getWeight() == Catch::Approx(1));
+  blend.advance(0.1);
+  CHECK_FALSE(idle->getEnabled()); CHECK_FALSE(walk->getEnabled());
+  CHECK(attack->getWeight() == Catch::Approx(1));
+  CHECK_FALSE(attack->getLoop());
+  CHECK(face->getEnabled()); CHECK(face->getWeight() == Catch::Approx(0.7));
+}
 
 TEST_CASE("NPC automatic body fit keeps the feet at the floor", "[npc][body-fit]") {
   const auto models = std::filesystem::path(RUN3_TEST_SOURCE_DIR) /

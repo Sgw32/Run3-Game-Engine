@@ -774,6 +774,9 @@ void OgreLighting::setCompositorShaderParameter(
 void OgreLighting::clearCompositorEffects() noexcept {
   impl_->compositorEffects->clear();
 }
+void OgreLighting::setHealthFraction(double fraction) noexcept {
+  impl_->compositorEffects->setHealthFraction(fraction);
+}
 void OgreLighting::writeReport(const std::filesystem::path &path, Ogre::RenderWindow &window) {
   impl_->shaderErrors.check();
   const auto &s=*impl_;

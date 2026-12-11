@@ -27,6 +27,7 @@ public:
                           std::string_view parameter,
                           std::string_view value);
   void update(double seconds) noexcept;
+  void setHealthFraction(double fraction) noexcept;
   void clear() noexcept;
 
 private:

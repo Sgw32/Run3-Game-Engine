@@ -6,6 +6,7 @@
 #include <run3/gameplay/Credits.hpp>
 #include <run3/gameplay/NpcFacialAnimation.hpp>
 #include <run3/gameplay/NpcBehavior.hpp>
+#include <run3/gameplay/OgreNpcAnimationBlend.hpp>
 #include <run3/gameplay/NpcSystem.hpp>
 #include <run3/gameplay/OgreNodeAttachment.hpp>
 #include <run3/gameplay/OgreFacialPoseLayout.hpp>
@@ -329,6 +330,7 @@ public:
     std::optional<PhysicsEntityId> physicsEntity;
     std::vector<Part> parts;
     double pendingAnimationSeconds{};
+    detail::NpcAnimationBlend animationBlend;
     Ogre::Bone *headBone{};
     Ogre::Quaternion headBaseOrientation{Ogre::Quaternion::IDENTITY};
     Ogre::Real headYawDegrees{};
@@ -2098,6 +2100,7 @@ void OgreSequenceServices::updateAudio(float seconds) {
     }
     presentation.pendingAnimationSeconds +=
         seconds * presentation.spec.animationTimeMultiplier;
+    presentation.animationBlend.advance(seconds);
     const bool animationDue = animationInterval != 0 &&
         (impl_->npcPresentationFrame + id) % animationInterval == 0;
     if (animationInterval == 1) ++impl_->npcStats.fullRateAnimations;
@@ -2445,16 +2448,11 @@ void OgreSequenceServices::submit(const GameCommand &command) {
                 entry.entity->getAnimationState(animation);
             if (entry.spec.kind == RuntimeEntityKind::Npc &&
                 entry.entity->getAllAnimationStates() != nullptr) {
-              auto iterator = entry.entity->getAllAnimationStates()->getAnimationStateIterator();
-              while (iterator.hasMoreElements()) {
-                Ogre::AnimationState *other = iterator.getNext();
-                if (other != state &&
-                    other->getAnimationName().rfind(facialAnimationPrefix, 0) != 0)
-                  other->setEnabled(false);
-              }
+              entry.animationBlend.start(*entry.entity->getAllAnimationStates(), *state, value.loop);
+            } else {
+              state->setLoop(value.loop);
+              state->setEnabled(true);
             }
-            state->setLoop(value.loop);
-            state->setEnabled(true);
           },
           [this](const NpcRuntimeCommand &value) {
             if (impl_->npcs == nullptr)

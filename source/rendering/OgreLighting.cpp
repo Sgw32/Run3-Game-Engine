@@ -6,6 +6,7 @@
 #include "ShadowDistanceFade.hpp"
 #include <run3/rendering/Run3SceneManager.hpp>
 #include <run3/rendering/StableShadowCamera.hpp>
+#include <run3/rendering/OgreResourceCleanup.hpp>
 #include <Ogre.h>
 #include <OgreShaderGenerator.h>
 #include <OgreShaderRenderState.h>
@@ -237,6 +238,8 @@ public:
   }
 
   void configureMapShadows() {
+    if (auto *manager = dynamic_cast<Run3SceneManager *>(&scene))
+      manager->invalidateShadowCache();
     const auto budget = shadowBudget(settings.shadows, settings.pipeline);
     if (budget.textures == 0) return;
 
@@ -385,6 +388,24 @@ void OgreLighting::configureMapShadows() {
   // Deferred schemes are created before the map's lights are known. Rebuild
   // their shadow stage after choosing directional PSSM vs multi-light shadows.
   if (impl_->post) impl_->post->configureMapShadows();
+}
+
+void OgreLighting::releaseMapShadows() {
+  auto &scene = impl_->scene;
+  // This destroys Ogre's shadow cameras, light/projector mappings and atlas
+  // bindings before the lights/textures of the old map can be deleted.
+  if (auto *manager = dynamic_cast<Run3SceneManager *>(&scene))
+    manager->releaseMapShadows();
+  else
+    scene.setShadowTechnique(Ogre::SHADOWTYPE_NONE);
+  scene.getRenderQueue()->clear(true);
+  if (auto caster = Ogre::MaterialManager::getSingleton().getByName("Run3/DepthCaster", group)) {
+    retireShadowCasterMaterial(*caster);
+    scene.setShadowTextureCasterMaterial(caster);
+  }
+  if (auto *renderSystem = Ogre::Root::getSingleton().getRenderSystem())
+    renderSystem->_disableTextureUnitsFrom(0);
+  Ogre::Pass::processPendingPassUpdates();
 }
 
 void OgreLighting::configureMaterial(Ogre::Material &material,

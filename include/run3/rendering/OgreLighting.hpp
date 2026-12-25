@@ -25,6 +25,7 @@ public:
   // Selects stock Ogre PSSM for a single-directional-light map, or the
   // multi-light layout when authored local shadow lights must coexist.
   void configureMapShadows();
+  void releaseMapShadows();
   void setCompositorEnabled(std::string_view name, bool enabled);
   void setCompositorShaderParameter(std::string_view material,
                                     std::string_view parameter,

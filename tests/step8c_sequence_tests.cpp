@@ -528,6 +528,55 @@ TEST_CASE("Step 8C pendulum preserves independent authored amplitudes",
   CHECK(std::abs(pendulum->transform.rotation.y) > 0.0);
 }
 
+TEST_CASE("Doors preserve the original proportional slowing and endpoint callbacks", "[sequence][door][preg]") {
+  FixtureRuntime fixture;
+  fixture.runtime.reset();
+  const auto set = [](content::AuthoredElement &element, const std::string &key, const std::string &value) {
+    for (auto &entry : element.attributes) if (entry.first == key) { entry.second = value; return; }
+    element.attributes.emplace_back(key, value);
+  };
+  for (auto &sequence : fixture.definition.sequences) {
+    for (auto &declaration : sequence.declarations) {
+      if (declaration.tag != "door") continue;
+      set(declaration, "allowPReg", "true");
+      if (*declaration.attribute("name") == "door") {
+        set(declaration, "distance", "90"); set(declaration, "speed", "10");
+        // rotspeed applies only to angular motion, never a sliding door.
+        set(declaration, "rotspeed", "1000");
+      } else {
+        set(declaration, "pitch", "90"); set(declaration, "rotspeed", "10");
+      }
+    }
+  }
+  fixture.runtime = std::make_unique<gameplay::SequenceRuntime>(fixture.definition, fixture.registry, fixture.services);
+  fixture.services.player = {1000, 1000, 1000};
+  fixture.runtime->start();
+  REQUIRE(fixture.runtime->setDoorOpen("door", true));
+  REQUIRE(fixture.runtime->setDoorOpen("rotDoor", true));
+  for (int tick = 0; tick < 60; ++tick) fixture.runtime->fixedUpdate();
+  const double slide = 90 * (1 - std::pow(1 - 10.0 / 1200, 60));
+  CHECK(fixture.runtime->state("door")->transform.position.x == Catch::Approx(slide));
+  const double degrees = 90 * (1 - std::pow(1 - 50.0 / (90 * 60), 60));
+  CHECK(fixture.runtime->state("rotDoor")->transform.rotation.x ==
+        Catch::Approx(std::sin(degrees * 3.14159265358979323846 / 360)));
+  for (int tick = 0; tick < 1200; ++tick) fixture.runtime->fixedUpdate();
+  CHECK(fixture.runtime->state("door")->transform.position.x == Catch::Approx(90));
+  REQUIRE(fixture.runtime->setDoorOpen("door", false));
+  const auto closedCallbacks = [&] {
+    return std::count_if(fixture.services.commands.begin(), fixture.services.commands.end(), [](const auto &command) {
+      const auto *script = std::get_if<gameplay::RunRuntimeScript>(&command);
+      return script && script->path.filename() == "closed.lua";
+    });
+  };
+  const auto countBefore = closedCallbacks();
+  for (int tick = 0; tick < 60; ++tick) fixture.runtime->fixedUpdate();
+  CHECK(fixture.runtime->state("door")->transform.position.x == Catch::Approx(90 - slide));
+  CHECK(closedCallbacks() == countBefore);
+  for (int tick = 0; tick < 600; ++tick) fixture.runtime->fixedUpdate();
+  CHECK(fixture.runtime->state("door")->transform.position.x == Catch::Approx(0));
+  CHECK(closedCallbacks() == countBefore + 1);
+}
+
 TEST_CASE("Pendulum particles preserve the authored local attachment transform",
           "[step8c][pendulum][particles]") {
   FixtureRuntime fixture;

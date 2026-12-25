@@ -30,6 +30,7 @@
 namespace Ogre {
 class Camera;
 class ManualObject;
+class LogListener;
 class RenderWindow;
 class SceneManager;
 class SceneManagerFactory;
@@ -115,9 +116,10 @@ private:
   void updateDebugOverlay();
   void initialisePhysicsDebugDraw();
   void updatePhysicsDebugDraw();
-  void loadMap(const std::string &mapName);
+  void loadMap(const std::string &mapName, bool runOnExit = true);
   void unloadMap(bool runOnExit);
   void requestMapChange(std::string mapName);
+  bool applyPendingMapChange();
   void requestQuit();
   void handleMenuAction(const ui::MenuAction &action);
   void refreshMouseCapture();
@@ -130,6 +132,7 @@ private:
   EventQueueInput input_;
   OgreBitesInputAdapter inputAdapter_;
   EngineClock clock_;
+  std::unique_ptr<Ogre::LogListener> logNoiseFilter_;
   std::unique_ptr<Ogre::SceneManagerFactory> sceneManagerFactory_;
   Ogre::SceneManager *sceneManager_{};
   Ogre::SceneNode *cubeNode_{};

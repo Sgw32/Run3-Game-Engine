@@ -2371,8 +2371,6 @@ void OgreSequenceServices::submit(const GameCommand &command) {
             if (impl_->lighting == nullptr)
               throw std::logic_error("compositor renderer is not attached");
             impl_->lighting->setCompositorEnabled(value.name, value.enabled);
-            impl_->log("compositor '" + value.name + "' " +
-                       (value.enabled ? "enabled" : "disabled"));
           },
           [this](const SetRuntimeShaderParameter &value) {
             if (impl_->lighting == nullptr)

@@ -20,6 +20,8 @@ public:
                             const Ogre::LightList *lightList = nullptr) override;
 
   unsigned shadowUpdateInterval() const noexcept;
+  void invalidateShadowCache() noexcept;
+  void releaseMapShadows();
   std::uint64_t shadowTextureUpdates() const noexcept;
   std::uint64_t shadowTextureUpdatesSkipped() const noexcept;
   std::uint64_t shadowBatchesRendered() const noexcept;

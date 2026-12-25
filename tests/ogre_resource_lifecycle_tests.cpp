@@ -1,5 +1,8 @@
 #include <run3/rendering/OgreResourceCleanup.hpp>
 #include <run3/rendering/OgreOverlayCleanup.hpp>
+#include <run3/rendering/OgreLogNoiseFilter.hpp>
+#include <run3/rendering/Run3SceneManager.hpp>
+#include <OgreFrustum.h>
 
 #include <OgreLogManager.h>
 #include <OgreOverlaySystem.h>
@@ -75,4 +78,59 @@ TEST_CASE("Map overlay teardown releases nested elements and allows recreation",
     CHECK_FALSE(overlays.hasOverlayElement("MapText"));
     CHECK(overlays.getByName("PersistentOverlay") == unrelated);
   }
+}
+
+TEST_CASE("Shared shadow caster drops alpha texture and generated state between maps", "[step9b][lifecycle][shadow]") {
+  OgreResources fixture;
+  auto &materials = Ogre::MaterialManager::getSingleton();
+  auto &generator = Ogre::RTShader::ShaderGenerator::getSingleton();
+  auto caster = materials.create("PersistentCaster", Ogre::RGN_DEFAULT);
+  if (caster->getNumTechniques() == 0) caster->createTechnique();
+  auto *technique = caster->getTechnique(0);
+  if (technique->getNumPasses() == 0) technique->createPass();
+  auto *pass = technique->getPass(0);
+  pass->setLightingEnabled(false);
+  for (int cycle = 0; cycle < 4; ++cycle) {
+    // An empty sampler exercises pass/RTSS ownership without requiring a
+    // GPU TextureManager or opening a window in this CPU lifecycle test.
+    pass->createTextureUnitState();
+    pass->setSceneBlending(Ogre::SBT_TRANSPARENT_ALPHA);
+    pass->setAlphaRejectSettings(Ogre::CMPF_GREATER_EQUAL, 128);
+    caster->setTransparencyCastsShadows(true);
+    REQUIRE(generator.createShaderBasedTechnique(pass->getParent(), Ogre::MSN_SHADERGEN));
+    run3::rendering::retireShadowCasterMaterial(*caster);
+    CHECK(generator.getRenderState(Ogre::MSN_SHADERGEN, *caster) == nullptr);
+    CHECK(pass->getNumTextureUnitStates() == 0);
+    CHECK(pass->getAlphaRejectFunction() == Ogre::CMPF_ALWAYS_PASS);
+    CHECK(pass->getSourceBlendFactor() == Ogre::SBF_ONE);
+    CHECK(pass->getDestBlendFactor() == Ogre::SBF_ZERO);
+    CHECK_FALSE(caster->getTransparencyCastsShadows());
+  }
+}
+
+TEST_CASE("Texture log filtering retains warnings and failures", "[step9b][log]") {
+  OgreResources fixture;
+  run3::rendering::OgreLogNoiseFilter filter;
+  for (const auto level : {Ogre::LML_NORMAL, Ogre::LML_WARNING, Ogre::LML_CRITICAL}) {
+    bool skip = false;
+    filter.messageLogged("Texture 'test.dds': Loading 1 faces ...", level, false, "", skip);
+    CHECK(skip == (level == Ogre::LML_NORMAL));
+  }
+  bool skip = false;
+  filter.messageLogged("Error loading texture missing.dds", Ogre::LML_NORMAL, false, "", skip);
+  CHECK_FALSE(skip);
+}
+
+TEST_CASE("Map shadow teardown clears every shader projector slot", "[step9b][lifecycle][shadow]") {
+  OgreResources fixture;
+  run3::rendering::Run3SceneManager scene("ShadowReset", 4);
+  Ogre::Frustum previousMapCamera;
+  auto *parameters = const_cast<Ogre::AutoParamDataSource *>(scene._getAutoParamDataSource());
+  for (std::size_t slot = 0; slot < OGRE_MAX_SIMULTANEOUS_LIGHTS; ++slot)
+    parameters->setTextureProjector(&previousMapCamera, slot);
+  scene.releaseMapShadows();
+  // Null projectors resolve to identity without touching a retired camera.
+  // In particular, slots above zero must not survive the transition.
+  for (std::size_t slot = 0; slot < OGRE_MAX_SIMULTANEOUS_LIGHTS; ++slot)
+    CHECK(parameters->getTextureViewProjMatrix(slot) == Ogre::Matrix4::IDENTITY);
 }

@@ -104,6 +104,23 @@ unsigned Run3SceneManager::shadowUpdateInterval() const noexcept {
   return shadowUpdateInterval_;
 }
 
+void Run3SceneManager::invalidateShadowCache() noexcept {
+  hasShadowCache_ = false;
+  lastShadowBatchCount_ = 0;
+}
+
+void Run3SceneManager::releaseMapShadows() {
+  // Ogre 14's destroyShadowTextures clears only projector slot 0. Its private
+  // camera/light tables are rebuilt at the next atlas allocation, but shader
+  // auto-parameters must not retain any of the old camera pointers meanwhile.
+  auto *parameters = const_cast<Ogre::AutoParamDataSource *>(_getAutoParamDataSource());
+  for (std::size_t slot = 0; slot < OGRE_MAX_SIMULTANEOUS_LIGHTS; ++slot)
+    parameters->setTextureProjector(nullptr, slot);
+  setShadowTechnique(Ogre::SHADOWTYPE_NONE);
+  mLightsAffectingFrustum.clear();
+  invalidateShadowCache();
+}
+
 std::uint64_t Run3SceneManager::shadowTextureUpdates() const noexcept {
   return shadowTextureUpdates_;
 }

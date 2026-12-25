@@ -333,6 +333,7 @@ public:
     bool positionSaveMode{};
     physics::Vec3 savedPosition{};
     bool rotational{};
+    bool proportionalDoor{};
     bool orientToPath{true};
     double trainYawDegrees{180.0};
     std::string callback;
@@ -441,6 +442,7 @@ public:
     record.speed = number(element, "speed", kind == RuntimeEntityKind::Train
                                                 ? 30.0 : 10.0);
     record.distance = number(element, "distance", 90.0);
+    record.proportionalDoor = boolean(element, "allowPReg", false);
     record.angle = number(element, "angle", 0.0);
     record.direction = {number(element, "dirX", 0.0),
                         number(element, "dirY", 0.0),
@@ -501,7 +503,7 @@ public:
     if (kind == RuntimeEntityKind::Door || kind == RuntimeEntityKind::Rotator ||
         kind == RuntimeEntityKind::Pendulum) {
       record.rotational = boolean(element, "rotating", false);
-      record.speed = number(element, "rotspeed", record.speed);
+      if (record.rotational) record.speed = number(element, "rotspeed", record.speed);
       record.rotationTarget = {number(element, "pitch", 0.0),
                                number(element, "yaw", 0.0),
                                number(element, "roll", 0.0)};
@@ -1142,10 +1144,22 @@ public:
           ? record.rotationTarget : physics::Vec3{};
       const physics::Vec3 before = record.rotationProgress;
       const double step = std::abs(record.speed) * 5.0 * fixedStepSeconds;
+      const auto channelStep = [&](double initial, double current, double goal) {
+        if (!record.proportionalDoor) return approach(current, goal, step);
+        if (std::abs(initial) <= 1e-12) return goal;
+        return approach(current, goal, step * std::abs((goal - current) / initial));
+      };
       record.rotationProgress = {
-          approach(before.x, target.x, step),
-          approach(before.y, target.y, step),
-          approach(before.z, target.z, step)};
+          channelStep(record.rotationTarget.x, before.x, target.x),
+          channelStep(record.rotationTarget.y, before.y, target.y),
+          channelStep(record.rotationTarget.z, before.z, target.z)};
+      // Legacy P-regulation finishes once each per-frame angular delta is
+      // below DEGREE_DISCRAPENCY / 1000 (2 / 1000 degrees).
+      if (record.proportionalDoor && step > 0 &&
+          std::abs(record.rotationProgress.x - before.x) < 0.002 &&
+          std::abs(record.rotationProgress.y - before.y) < 0.002 &&
+          std::abs(record.rotationProgress.z - before.z) < 0.002)
+        record.rotationProgress = target;
       if (!(before == record.rotationProgress)) {
         record.publicState.transform.rotation = applyEulerDegrees(
             record.initial.rotation, record.rotationProgress);
@@ -1166,8 +1180,16 @@ public:
       target = add(target, multiply(record.direction, record.distance));
     }
     const physics::Vec3 before = record.publicState.transform.position;
-    record.publicState.transform.position =
-        approach(before, target, std::abs(record.speed) * 5.0 * fixedStepSeconds);
+    if (record.proportionalDoor) {
+      // func_door: error * velocity / 100 * dt / 0.2. Preserve its
+      // slowing approach instead of interpreting velocity as a fixed speed.
+      const double fraction = std::clamp(std::abs(record.speed) * fixedStepSeconds / 20.0, 0.0, 1.0);
+      record.publicState.transform.position = length(subtract(target, before)) < 1.0
+          ? target : add(before, multiply(subtract(target, before), fraction));
+    } else {
+      record.publicState.transform.position = approach(before, target,
+          std::abs(record.speed) * length(record.direction) * 5.0 * fixedStepSeconds);
+    }
     if (!(before == record.publicState.transform.position)) {
       services->submit(SetRuntimeTransform{record.publicState.handle,
                                             record.publicState.transform});

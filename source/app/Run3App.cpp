@@ -14,6 +14,7 @@
 #include <run3/physics/Physics.hpp>
 #include <run3/rendering/Run3SceneManager.hpp>
 #include <run3/rendering/OgreResourceCleanup.hpp>
+#include <run3/rendering/OgreLogNoiseFilter.hpp>
 #include <run3/ui/OgreMyGui.hpp>
 #include <run3/ui/Ui.hpp>
 
@@ -842,8 +843,7 @@ int Run3App::run() {
       pollEvents();
       if (options_.lightingReload && renderedFrames_ == 3 && !options_.mapName.empty()) {
         const auto map=options_.mapName;
-        unloadMap(false);
-        loadMap(map);
+        loadMap(map, false);
         options_.lightingReload=false;
       }
       if(options_.lightingResize && options_.lightingLab && renderedFrames_==3)
@@ -854,6 +854,9 @@ int Run3App::run() {
       if (quitRequested_) {
         break;
       }
+      // Console/menu loads must paint the loading screen before another
+      // simulation tick can do expensive AI, collision or script work.
+      if (applyPendingMapChange()) continue;
       const ClockFrame frame = options_.renderHz > 0.0
                                    ? clock_.advance(EngineClock::Duration{
                                          1.0 / options_.renderHz})
@@ -1033,16 +1036,7 @@ int Run3App::run() {
                                Ogre::Vector3::UNIT_X));
         }
       }
-      if (pendingMapChange_) {
-        std::string nextMap = std::move(*pendingMapChange_);
-        pendingMapChange_.reset();
-        Ogre::LogManager::getSingleton().logMessage(
-            "Step 8E map transition: " + options_.mapName + " -> " +
-            nextMap);
-        unloadMap(true);
-        loadMap(nextMap);
-        continue;
-      }
+      if (applyPendingMapChange()) continue;
       if (cubeNode_ != nullptr) {
         cubeNode_->yaw(Ogre::Degree(
             30.0F * static_cast<float>(frame.elapsed.count())));
@@ -1194,6 +1188,7 @@ void Run3App::createRoot() {
       pluginConfig.string(),
       (options_.paths.configDir() / "ogre.cfg").string(),
       (options_.paths.logDir() / "ogre.log").string());
+  logNoiseFilter_ = std::make_unique<rendering::OgreLogNoiseFilter>();
   mOverlaySystem = OGRE_NEW Ogre::OverlaySystem();
 }
 
@@ -1431,12 +1426,16 @@ void Run3App::setup() {
   }
 }
 
-void Run3App::loadMap(const std::string &mapName) {
+void Run3App::loadMap(const std::string &mapName, const bool runOnExit) {
     const LoadingScreenSettings loadingSettings = readLoadingScreenSettings(
         options_.paths, mapName, options_.mapQuality);
     LoadingScreen loadingScreen(*getRoot(), *getRenderWindow(), options_.paths);
     loadingScreen.show(loadingSettings);
     loadingScreen.update(0.03F, true);
+    // Present the complete loading overlay before running onExit scripts,
+    // releasing old resources, or parsing/loading the next map.
+    unloadMap(runOnExit);
+    loadingScreen.update(0.04F, true);
     if (sceneManager_->hasLight("Run3ShellLight")) {
       Ogre::Light *shellLight = sceneManager_->getLight("Run3ShellLight");
       Ogre::SceneNode *node = shellLight->getParentSceneNode();
@@ -1668,6 +1667,7 @@ void Run3App::unloadMap(const bool runOnExit) {
   // onExit scripts are allowed to change compositors. Clear the final state
   // only after all script-backed services have shut down.
   if (lighting_) lighting_->clearCompositorEffects();
+  if (lighting_) lighting_->releaseMapShadows();
   mapAudio_.reset();
   semiInfiniteWorld_.reset();
   player_.reset();
@@ -1697,6 +1697,16 @@ void Run3App::requestMapChange(std::string mapName) {
     return;
   }
   pendingMapChange_ = std::move(mapName);
+}
+
+bool Run3App::applyPendingMapChange() {
+  if (!pendingMapChange_) return false;
+  std::string nextMap = std::move(*pendingMapChange_);
+  pendingMapChange_.reset();
+  Ogre::LogManager::getSingleton().logMessage(
+      "Step 8E map transition: " + options_.mapName + " -> " + nextMap);
+  loadMap(nextMap);
+  return true;
 }
 
 void Run3App::windowResized(Ogre::RenderWindow *window) {
